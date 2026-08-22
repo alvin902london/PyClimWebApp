@@ -5,12 +5,14 @@
 # early-stage bioclimatic design concepts.                                               #
 ##########################################################################################
 
-import matplotlib.pyplot as plt
 import numpy as np
 # THIS MODULE SIMPLY CREATES A POLAR WIND ROSE PLOT.
 import streamlit as st
 
+from .helpers.plotting import serialized_matplotlib, subplots
 
+
+@serialized_matplotlib
 def app(app, epw, ui):
     st.write("# " + app["title"])
     # Time filter helper
@@ -116,7 +118,7 @@ def app(app, epw, ui):
 
     value_list[0][0] = 0
 
-    fig, ax = plt.subplots(subplot_kw=dict(projection="polar"), tight_layout=True)
+    fig, ax = subplots(subplot_kw=dict(projection="polar"), tight_layout=True)
 
     azimuth_list = np.radians(azimuth_list)
 
@@ -137,7 +139,7 @@ def app(app, epw, ui):
         )
 
         if invert_radialaxis:
-            ax.set_ylim(plt.ylim()[::-1])
+            ax.set_ylim(ax.get_ylim()[::-1])
         fig.colorbar(
             cp,
             label="Annual hours: wind approaching from \n ith direction at jth speed",
@@ -160,7 +162,7 @@ def app(app, epw, ui):
         )
 
         if invert_radialaxis:
-            ax.set_ylim(plt.ylim()[::-1])
+            ax.set_ylim(ax.get_ylim()[::-1])
         #    ax.set_yticklabels([])
         fig.colorbar(
             cp,

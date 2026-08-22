@@ -13,16 +13,17 @@
 # imports the basic libraries
 import math
 
-import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
 from .ClimAnalFunctions import (LumEff, Tground, declin_angle, solar_altitude,
                                 sunrise_time, time_diff, timeshift)
+from .helpers.plotting import serialized_matplotlib, subplots
 
 pi = math.pi
 
 
+@serialized_matplotlib
 def app(app, epw, ui, timeshift=timeshift):
     st.write("# " + app["title"])
 
@@ -271,11 +272,9 @@ def app(app, epw, ui, timeshift=timeshift):
         "Dec",
     ]
 
-    # fig = plt.figure(figsize=(12, 6))
-    fig_ground, ax_ground = plt.subplots(1, 1, figsize=(12, 6), tight_layout=True)
+    fig_ground, ax_ground = subplots(1, 1, figsize=(12, 6), tight_layout=True)
 
     for month in range(1, 13):
-        # plt.scatter(tground_matrix[month-1], depth_list, c=Colour_list[month-1], s=20)
         ax_ground.plot(
             tground_matrix[month - 1], depth_list, lw=2, c=Colour_list[11 - (month - 1)]
         )
@@ -291,7 +290,7 @@ def app(app, epw, ui, timeshift=timeshift):
     st.write(graph, href, unsafe_allow_html=True)
 
     # this plots histograms:
-    fig_temp_hist, ax_temp_hist = plt.subplots(1, 1, figsize=(12, 6), tight_layout=True)
+    fig_temp_hist, ax_temp_hist = subplots(1, 1, figsize=(12, 6), tight_layout=True)
     # plots a standard frequency distribution
 
     xrange = int(max(temp_list)) - int(min(temp_list))
@@ -329,7 +328,7 @@ def app(app, epw, ui, timeshift=timeshift):
     graph, href = ui.base64_to_link_and_graph(fig_temp_hist, fig_title, "jpg", 700, 350)
     st.write(graph, href, unsafe_allow_html=True)
 
-    fig_wind_hist, ax_wind_hist = plt.subplots(1, 1, figsize=(12, 6), tight_layout=True)
+    fig_wind_hist, ax_wind_hist = subplots(1, 1, figsize=(12, 6), tight_layout=True)
     # plots a standard frequency distribution
     xrange = int(max(winspeed_list) - int(min(winspeed_list)))
     ax_wind_hist.hist(
@@ -358,7 +357,7 @@ def app(app, epw, ui, timeshift=timeshift):
     st.write(graph, href, unsafe_allow_html=True)
 
     # plots a decrementing illuminance histogram
-    fig_illuminance, ax_illuminance = plt.subplots(
+    fig_illuminance, ax_illuminance = subplots(
         1, 1, figsize=(12, 6), tight_layout=True
     )
     xrange = int((max(illuminance_list) - int(min(illuminance_list))))
@@ -382,7 +381,7 @@ def app(app, epw, ui, timeshift=timeshift):
     st.write(graph, href, unsafe_allow_html=True)
     # plots a degree-day histograms
 
-    fig_monthly_degree, ax_monthly_degree = plt.subplots(
+    fig_monthly_degree, ax_monthly_degree = subplots(
         1, 1, figsize=(12, 6), tight_layout=True
     )
     xlist = np.linspace(1, 12, 12)
@@ -401,7 +400,7 @@ def app(app, epw, ui, timeshift=timeshift):
     st.write(graph, href, unsafe_allow_html=True)
 
     # this plots violin plots:
-    fig_violin, axes = plt.subplots(2, 2, figsize=(12, 6), tight_layout=True)
+    fig_violin, axes = subplots(2, 2, figsize=(12, 6), tight_layout=True)
 
     temp_data_to_plot = [
         temp_matrix[0],
@@ -489,7 +488,7 @@ def app(app, epw, ui, timeshift=timeshift):
     xlist = np.linspace(0, 23, 24)
     ylist = np.linspace(1, 365, 365)
     X, Y = np.meshgrid(xlist, ylist)
-    fig_solar, ax_solar = plt.subplots(1, 1, figsize=(12, 6), tight_layout=True)
+    fig_solar, ax_solar = subplots(1, 1, figsize=(12, 6), tight_layout=True)
     # this part converts the list into an array and reshapes it, to match the x,y dimensions
     Z = np.array(global_list)
     Z = Z.reshape(365, 24)
@@ -516,7 +515,7 @@ def app(app, epw, ui, timeshift=timeshift):
     xlist = np.linspace(0, 23, 24)
     ylist = np.linspace(1, 365, 365)
     X, Y = np.meshgrid(xlist, ylist)
-    fig_daylight, ax_daylight = plt.subplots(1, 1, figsize=(12, 6), tight_layout=True)
+    fig_daylight, ax_daylight = subplots(1, 1, figsize=(12, 6), tight_layout=True)
     # this part converts the list into an array and reshapes it, to match the x,y dimensions
     Z = np.array(illuminance_list)
     Z = Z.reshape(365, 24)

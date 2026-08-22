@@ -1,7 +1,8 @@
 import base64
-import io
 
 import streamlit as st
+
+from .plotting import figure_to_bytes
 
 # from io import BytesIO
 
@@ -39,15 +40,12 @@ class UIHelper:
     #     return hrefs
 
     def _fig_to_base64(self, figure, format):
-        img = io.BytesIO()
-        figure.savefig(img, format=format, dpi=300)
-        img.seek(0)
-        return base64.b64encode(img.getvalue())
+        return base64.b64encode(figure_to_bytes(figure, format, dpi=300))
 
     def base64_to_link_and_graph(self, figure, filename, format, width, height):
         decoded = self._fig_to_base64(figure, format).decode("utf-8")
-        graph = '<img width={} height={} src="data:image/jpg;base64, {}">'.format(
-            width, height, decoded
+        graph = '<img width={} height={} src="data:image/{};base64,{}">'.format(
+            width, height, format, decoded
         )
         href = "<center>Download figure <a href='data:image/{};base64,{}' download='{}'>{}</a></center><br>".format(
             format, decoded, filename + "." + format, format.upper()

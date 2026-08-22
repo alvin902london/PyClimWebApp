@@ -5,7 +5,7 @@ It is called and run (instantiated) in app.py.
 
 # import datetime
 import streamlit as st
-from apps.helpers.epw_helper import EPWHelper
+from apps.helpers.epw_helper import EPWError, EPWHelper
 from apps.helpers.ui_helper import UIHelper
 import streamlit.components.v1 as components
 
@@ -41,7 +41,7 @@ class MultiApp:
         try:
             # Fetch the epw dataframe and header info
             epw.read_epw_f(epw.file_name['file_url'])
-        except FileNotFoundError:
+        except (EPWError, FileNotFoundError):
             st.session_state['epw_valid'] = False
             st.error('Unable to read the selected epw file. Please select a different one.')
         else:

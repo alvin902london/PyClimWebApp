@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import pytest
+
+from apps.helpers import epw_helper
+from apps.helpers.epw_helper import EPWError, EPWHelper
+
+
+def test_epw_parses_from_memory(epw_bytes):
+    helper = object.__new__(EPWHelper)
+    helper._read(epw_bytes)
+
+    assert helper.lat == 53.4
+    assert helper.lng == -1.5
+    assert helper.timezone == 0.0
+    assert len(helper.dataframe) == 48
+    assert list(helper.dataframe.columns) == [
+        "Month",
+        "Day",
+        "Hour",
+        "Dry Bulb Temperature",
+        "Relative Humidity",
+        "Global Horizontal Radiation",
+        "Diffuse Horizontal Radiation",
+        "Wind Direction",
+        "Wind Speed",
+    ]
+
+
+def test_epw_rejects_missing_location_header(epw_bytes):
+    helper = object.__new__(EPWHelper)
+    with pytest.raises(EPWError, match="LOCATION"):
+        helper._read(epw_bytes.split(b"\n", 1)[1])
+
+
+def test_epw_wraps_invalid_encoding():
+    helper = object.__new__(EPWHelper)
+    with pytest.raises(EPWError, match="invalid"):
+        helper._read(b"\xff\xfe\x00")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://energyplus-weather.s3.amazonaws.com/file.epw",
+        "https://example.com/file.epw",
+        "file:///etc/passwd",
+    ],
+)
+def test_download_rejects_unapproved_sources(url):
+    with pytest.raises(EPWError, match="approved HTTPS"):
+        epw_helper._download_limited(url)
+
+
+def test_download_rejects_oversized_content(monkeypatch):
+    class Response:
+        headers = {"Content-Length": str(epw_helper.EPW_MAX_DOWNLOAD_BYTES + 1)}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def geturl(self):
+            return "https://energyplus-weather.s3.amazonaws.com/file.epw"
+
+    monkeypatch.setattr(epw_helper, "urlopen", lambda *args, **kwargs: Response())
+    with pytest.raises(EPWError, match="10 MB"):
+        epw_helper._download_limited(
+            "https://energyplus-weather.s3.amazonaws.com/file.epw"
+        )

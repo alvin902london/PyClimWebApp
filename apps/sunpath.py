@@ -11,15 +11,16 @@
 # imports the basic libraries
 import math
 
-import matplotlib.pyplot as plt
 import streamlit as st
 
 from .ClimAnalFunctions import (declin_angle, solar_altitude, solar_azimuth,
                                 sunrise_time, time_diff)
+from .helpers.plotting import serialized_matplotlib, subplots
 
 pi = math.pi
 
 
+@serialized_matplotlib
 def app(app, epw, ui):
     st.write("# " + app["title"])
 
@@ -48,7 +49,7 @@ def app(app, epw, ui):
     # THIS PLOTS THE ISO-ALTITUDE CIRCLES AND RADIAL AZIMUTH LINES
     #######################################
 
-    fig_sun, ax_sun = plt.subplots(1, 1, figsize=(9, 9), tight_layout=True)
+    fig_sun, ax_sun = subplots(1, 1, figsize=(9, 9), tight_layout=True)
 
     for circle in range(90, 0, -10):
         circles_x = []

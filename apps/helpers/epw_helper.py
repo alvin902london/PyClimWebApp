@@ -1,14 +1,60 @@
 import csv
+import io
 import json
 import math
 import operator
 import re
-import tempfile
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
+
+
+EPW_MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024
+EPW_DOWNLOAD_TIMEOUT_SECONDS = 30
+EPW_ALLOWED_HOSTS = frozenset(
+    {
+        "energyplus-weather.s3.amazonaws.com",
+        "github.com",
+        "raw.githubusercontent.com",
+    }
+)
+
+
+class EPWError(ValueError):
+    """Raised when weather data cannot be downloaded or parsed safely."""
+
+
+def _validate_remote_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in EPW_ALLOWED_HOSTS:
+        raise EPWError("Weather data must come from an approved HTTPS source.")
+
+
+def _download_limited(url: str) -> bytes:
+    _validate_remote_url(url)
+    request = Request(url, headers={"User-Agent": "PyClimWebApp/1.0"})
+    try:
+        with urlopen(request, timeout=EPW_DOWNLOAD_TIMEOUT_SECONDS) as response:
+            _validate_remote_url(response.geturl())
+            content_length = response.headers.get("Content-Length")
+            if content_length and int(content_length) > EPW_MAX_DOWNLOAD_BYTES:
+                raise EPWError("Weather data file exceeds the 10 MB limit.")
+
+            chunks = []
+            downloaded = 0
+            while chunk := response.read(64 * 1024):
+                downloaded += len(chunk)
+                if downloaded > EPW_MAX_DOWNLOAD_BYTES:
+                    raise EPWError("Weather data file exceeds the 10 MB limit.")
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except EPWError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise EPWError("Unable to download the selected weather data.") from exc
 
 # import datetime
 # import tracemalloc
@@ -838,29 +884,38 @@ class EPWHelper:
 
     # This is the method (along with its subequent assisting methods) to read the epw file
     def read_epw_f(self, url):
-        name = url[url.rfind("/") + 1 :]
-        response = Request(url, headers={"User-Agent": "Magic Browser"})
-        with tempfile.TemporaryDirectory() as tmpdirname:
-            with open(tmpdirname + name, "wb") as f:
-                f.write(urlopen(response).read())
-                # data = EPW(tmpdirname+name)
-                self._read(tmpdirname + name)
-                f.close()
+        self._read(self._download_epw(url))
 
-    def _read(self, fp):
-        self.headers, self.lat, self.lng, self.timezone = self._read_headers(fp)
-        self.dataframe = self._read_data(fp)
+    @staticmethod
+    @st.cache_data(ttl=24 * 60 * 60, max_entries=64, show_spinner=False)
+    def _download_epw(url: str) -> bytes:
+        return _download_limited(url)
+
+    def _read(self, data: bytes):
+        if not data:
+            raise EPWError("The selected weather data file is empty.")
+        try:
+            self.headers, self.lat, self.lng, self.timezone = self._read_headers(
+                io.BytesIO(data)
+            )
+            self.dataframe = self._read_data(io.BytesIO(data))
+        except EPWError:
+            raise
+        except (UnicodeError, ValueError, IndexError, KeyError, pd.errors.ParserError) as exc:
+            raise EPWError("The selected weather data file is invalid.") from exc
 
     def _read_headers(self, fp):
         d = {}
-        with open(fp, newline="") as csvfile:
+        with io.StringIO(fp.getvalue().decode("utf-8"), newline="") as csvfile:
             csvreader = csv.reader(csvfile, delimiter=",", quotechar='"')
             for row in csvreader:
-                if row[0].isdigit():
+                if row and row[0].isdigit():
                     break
-                else:
+                elif row:
                     d[row[0]] = row[1:]
-            csvfile.close()
+
+        if "LOCATION" not in d or len(d["LOCATION"]) < 8:
+            raise EPWError("The weather data file has an invalid LOCATION header.")
 
         return (
             d,
@@ -909,6 +964,7 @@ class EPWHelper:
         ]
 
         first_row = self._first_row_with_climate_data(fp)
+        fp.seek(0)
         df = pd.read_csv(
             fp,
             skiprows=first_row,
@@ -956,15 +1012,19 @@ class EPWHelper:
                 # 'Liquid Precipitation Quantity'
             ]
         ]
+        if df.empty:
+            raise EPWError("The weather data file contains no climate observations.")
         return df
 
     def _first_row_with_climate_data(self, fp):
-        with open(fp, newline="") as csvfile:
+        fp.seek(0)
+        with io.StringIO(fp.getvalue().decode("utf-8"), newline="") as csvfile:
             csvreader = csv.reader(csvfile, delimiter=",", quotechar='"')
             for i, row in enumerate(csvreader):
-                if row[0].isdigit():
+                if row and row[0].isdigit():
                     break
-            csvfile.close()
+            else:
+                raise EPWError("The weather data file contains no climate observations.")
         return i
 
     # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
@@ -982,16 +1042,17 @@ class EPWHelper:
     #
 
     @staticmethod
-    @st.cache_data
+    @st.cache_data(ttl=24 * 60 * 60, max_entries=1, show_spinner=False)
     def _get_db() -> dict:
         """
         Download and parse EnergyPlus JSON data.
         """
         # Connect to EnergyPlus
-        response = urlopen(
-            "https://github.com/NREL/EnergyPlus/raw/develop/weather/master.geojson"
+        data = json.loads(
+            _download_limited(
+                "https://github.com/NREL/EnergyPlus/raw/develop/weather/master.geojson"
+            ).decode("utf8")
         )
-        data = json.loads(response.read().decode("utf8"))
         # script_dir = os.path.dirname(__file__) #<-- absolute dir the script is in
         # rel_path = "master.geojson"
         # abs_file_path = os.path.join(script_dir, rel_path)

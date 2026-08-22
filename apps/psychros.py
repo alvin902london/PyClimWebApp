@@ -13,13 +13,14 @@
 # It also creates a second chart with data translated along the wet bulb line
 # to a defined fraction of the wbtd, to mimic adiabatic (evaporative) cooling.
 
-import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
 from .ClimAnalFunctions import g, g_dry_wet, tsat, twetrh
+from .helpers.plotting import serialized_matplotlib, subplots
 
 
+@serialized_matplotlib
 def app(app, epw, ui):
     st.write("# " + app["title"])
 
@@ -80,7 +81,7 @@ def app(app, epw, ui):
     # NOW: CREATE THE PSYCHROMETRIC CHART
     # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
-    fig, ax = plt.subplots(1, 1, figsize=(12, 8), tight_layout=True)
+    fig, ax = subplots(1, 1, figsize=(12, 8), tight_layout=True)
 
     # Default values if dataset is not filtered
     daynum_list = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -228,8 +229,7 @@ def app(app, epw, ui):
         # RE-CREATE THE PSYCHROMETRIC CHART AND PLOT EVAP-COOLED DATA
         # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
-        # fig = plt.figure(figsize=(12, 8), tight_layout=True)
-        fig, ax = plt.subplots(1, 1, figsize=(12, 8), tight_layout=True)
+        fig, ax = subplots(1, 1, figsize=(12, 8), tight_layout=True)
 
         temp_x_list = []
         g_y_list = []
@@ -302,7 +302,6 @@ def app(app, epw, ui):
         ax.set_ylabel("Moisture content, kg/kg (dry air)")
 
         ax.axvline(x=60, color="lightgrey")
-        # plt.axis('off')
         fig_title = "Hourly climate data plotted on a psychrometric chart (data transformed to emulate direct evaporative cooling)"
         ax.set_title(fig_title, loc="center")
 

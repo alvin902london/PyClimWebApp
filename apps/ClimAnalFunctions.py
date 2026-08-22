@@ -12,14 +12,9 @@
 # imports the basic libraries
 import math
 
-import matplotlib
 import numpy as np
 
 # import datetime
-# from matplotlib.pyplot import axis
-
-matplotlib.use("Agg")
-
 # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX########
 # HERE WE OPEN THE CLIMATE FILE AND ASSIGN COORDINATES
 # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX########
@@ -427,7 +422,13 @@ def igbeta(jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref)
 
 
 def igbeta2(jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref):
-    np.seterr(divide="ignore", invalid="ignore")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return _igbeta2(
+            jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref
+        )
+
+
+def _igbeta2(jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref):
     ibn = np.where(solalt > 0, (igh - idh) / np.sin(solalt), 0)
     idbeta = np.where(
         isotropic,
@@ -592,7 +593,11 @@ def PerezClearness2(solalt, idh, ibn):
     # PerezClearness = func(solalt, idh, ibn)
     # begin_time = datetime.datetime.now()
 
-    np.seterr(divide="ignore", invalid="ignore")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return _PerezClearness2(solalt, idh, ibn)
+
+
+def _PerezClearness2(solalt, idh, ibn):
     ThetaZ = ((pi / 2) - solalt) * 180 / pi
     clearness = (((idh + ibn) / idh) + 5.535 * 10**-6 * ThetaZ**3) / (
         1 + 5.535 * 10**-6 * ThetaZ**3

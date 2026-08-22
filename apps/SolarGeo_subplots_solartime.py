@@ -17,15 +17,16 @@
 # imports the basic libraries
 import math
 
-import matplotlib.pyplot as plt
 import streamlit as st
 
 from .ClimAnalFunctions import (cai, daylength, declin_angle, solar_altitude,
                                 solar_azimuth, time_diff, timeshift)
+from .helpers.plotting import serialized_matplotlib, subplots
 
 pi = math.pi
 
 
+@serialized_matplotlib
 def app(app, epw, ui, timeshift=timeshift):
     st.write("# " + app["title"])
 
@@ -127,7 +128,7 @@ def app(app, epw, ui, timeshift=timeshift):
     # WHEN COMPLETE, CALCULATE AND CREATE GLOBAL IRRADIATION SURFACE PLOT.
 
     # this plots the daily declination angles, as an OO figure
-    fig, axes = plt.subplots(3, 2, figsize=(15, 10), tight_layout=True)
+    fig, axes = subplots(3, 2, figsize=(15, 10), tight_layout=True)
 
     axes[0, 0].plot(day_list, dec_list, "b-")
     axes[0, 0].set_title("Daily declination angles")
