@@ -45,7 +45,10 @@ def app(app, epw, ui):
     colour = st.sidebar.color_picker(
         "Colour Picker",
         value="#0C791A",
-        help="By default when applying filters, all data should be plotted in the same colour",
+        help=(
+            "Sets the point colour for filtered data and the evaporative-cooling "
+            "chart. Unfiltered monthly data keeps its twelve-colour palette."
+        ),
     )
     # colour = '#0C791A'
 
@@ -159,7 +162,13 @@ def app(app, epw, ui):
     if not PlotMonthly:
         for plotpoints in range(0, len(temp_list)):
             g_list.append(g(temp_list[plotpoints], rh_list[plotpoints]))
-        ax.scatter(temp_list, g_list, c="red", alpha=0.5, s=5)
+        ax.scatter(
+            temp_list,
+            g_list,
+            c=colour if filter_applied else "red",
+            alpha=0.5,
+            s=5,
+        )
     else:
         cumhour = 0
         Colour_list = [
@@ -295,7 +304,7 @@ def app(app, epw, ui):
                 shifted_temp_list.append(temp_list[plotpoints])
                 shifted_g_list.append(g_list[plotpoints])
 
-        ax.scatter(shifted_temp_list, shifted_g_list, c="red", alpha=0.5, s=5)
+        ax.scatter(shifted_temp_list, shifted_g_list, c=colour, alpha=0.5, s=5)
         ax.axis(ymin=-0, ymax=0.03)
         ax.axis(xmin=-10, xmax=60)
         ax.set_xlabel("Dry bulb temperature, $^o$C")

@@ -1,7 +1,9 @@
 import csv
+import io
 import json
 import math
 import operator
+import os
 import re
 import tempfile
 from urllib.request import Request, urlopen
@@ -14,6 +16,52 @@ import streamlit as st
 # import tracemalloc
 # from altair.vegalite.v4.schema.core import Axis
 # from ladybug.epw import EPW
+
+
+MAPBOX_STREETS = "mapbox://styles/mapbox/streets-v11"
+WEATHER_MAP_CURSOR_CSS = """
+<style>
+div[data-testid="stDeckGlJsonChart"] {
+    cursor: grab;
+}
+div[data-testid="stDeckGlJsonChart"] div[style*="cursor: grab"],
+div[data-testid="stDeckGlJsonChart"] canvas {
+    cursor: grab !important;
+}
+div[data-testid="stDeckGlJsonChart"] div[style*="cursor: grabbing"] {
+    cursor: grabbing !important;
+}
+div[data-testid="stDeckGlJsonChart"]:has(.deck-tooltip[style*="display: block"])
+    div[style*="cursor:"],
+div[data-testid="stDeckGlJsonChart"]:has(.deck-tooltip[style*="display: block"])
+    canvas {
+    cursor: pointer !important;
+}
+</style>
+"""
+
+
+def _decode_epw_text(data: bytes) -> str:
+    """Decode UTF-8 EPW data, falling back to legacy Windows-1252."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252")
+
+
+def _weather_basemap_kwargs() -> dict:
+    """Use Mapbox Streets when configured, otherwise token-free Carto Light."""
+    token = (
+        os.getenv("PYCLIM_MAPBOX_TOKEN", "").strip()
+        or os.getenv("MAPBOX_API_KEY", "").strip()
+    )
+    if token:
+        return {
+            "map_provider": "mapbox",
+            "map_style": MAPBOX_STREETS,
+            "api_keys": {"mapbox": token},
+        }
+    return {"map_provider": "carto", "map_style": pdk.map_styles.CARTO_LIGHT}
 
 
 # -*- coding: utf-8 -*-
@@ -848,19 +896,19 @@ class EPWHelper:
                 f.close()
 
     def _read(self, fp):
-        self.headers, self.lat, self.lng, self.timezone = self._read_headers(fp)
-        self.dataframe = self._read_data(fp)
+        with open(fp, "rb") as epw_file:
+            text = _decode_epw_text(epw_file.read())
+        self.headers, self.lat, self.lng, self.timezone = self._read_headers(text)
+        self.dataframe = self._read_data(text)
 
-    def _read_headers(self, fp):
+    def _read_headers(self, text):
         d = {}
-        with open(fp, newline="") as csvfile:
-            csvreader = csv.reader(csvfile, delimiter=",", quotechar='"')
-            for row in csvreader:
-                if row[0].isdigit():
-                    break
-                else:
-                    d[row[0]] = row[1:]
-            csvfile.close()
+        csvreader = csv.reader(io.StringIO(text), delimiter=",", quotechar='"')
+        for row in csvreader:
+            if row[0].isdigit():
+                break
+            else:
+                d[row[0]] = row[1:]
 
         return (
             d,
@@ -869,7 +917,7 @@ class EPWHelper:
             float(d["LOCATION"][7]),
         )
 
-    def _read_data(self, fp):
+    def _read_data(self, text):
         names = [
             "Year",
             "Month",
@@ -908,9 +956,9 @@ class EPWHelper:
             "Liquid Precipitation Quantity",
         ]
 
-        first_row = self._first_row_with_climate_data(fp)
+        first_row = self._first_row_with_climate_data(text)
         df = pd.read_csv(
-            fp,
+            io.StringIO(text),
             skiprows=first_row,
             header=None,
             names=names,
@@ -958,13 +1006,11 @@ class EPWHelper:
         ]
         return df
 
-    def _first_row_with_climate_data(self, fp):
-        with open(fp, newline="") as csvfile:
-            csvreader = csv.reader(csvfile, delimiter=",", quotechar='"')
-            for i, row in enumerate(csvreader):
-                if row[0].isdigit():
-                    break
-            csvfile.close()
+    def _first_row_with_climate_data(self, text):
+        csvreader = csv.reader(io.StringIO(text), delimiter=",", quotechar='"')
+        for i, row in enumerate(csvreader):
+            if row[0].isdigit():
+                break
         return i
 
     # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
@@ -1239,6 +1285,7 @@ class EPWHelper:
         self.file_name = st.sidebar.selectbox(
             "Weather Data File List",
             self.weather_data_dropdown,
+            key="weather_data_file",
             format_func=lambda x: _format(x, "weather_data"),
             help="A list of available weather data files (Keyword Search Enabled)",
         )
@@ -1437,40 +1484,67 @@ class EPWHelper:
         )
         self.dataframe = self.dataframe.loc[filter_operator(range[0], range[1])]
 
-    # This method is under construction. Currently when it's called, it outputs a map pinpointing selections in weather data file list
-    # It is commented out as it's currently unused
+    def _select_weather_data_from_map(self):
+        map_event = st.session_state.get("weather_map")
+        if not map_event:
+            return
+
+        try:
+            selected_stations = map_event["selection"]["objects"]["weather-stations"]
+            selected_url = selected_stations[0].get("file_url")
+        except (AttributeError, IndexError, KeyError, TypeError):
+            return
+
+        if not selected_url:
+            return
+
+        selected_weather_data = next(
+            (
+                weather_data
+                for weather_data in self.weather_data_dropdown
+                if weather_data.get("file_url") == selected_url
+            ),
+            None,
+        )
+        if selected_weather_data is not None:
+            st.session_state["weather_data_file"] = selected_weather_data
+
     def map_viewer(self):
-        self.weather_data_dropdown = pd.DataFrame(self.weather_data_dropdown)
-        df = self.weather_data_dropdown[["lon", "lat", "title"]]
+        st.sidebar.markdown(WEATHER_MAP_CURSOR_CSS, unsafe_allow_html=True)
         layer = pdk.Layer(
             "ScatterplotLayer",
-            df,
+            self.weather_data_dropdown,
+            id="weather-stations",
             pickable=True,
-            opacity=0.8,
+            auto_highlight=False,
+            opacity=1.0,
             filled=True,
+            stroked=True,
             radius_scale=2,
             radius_min_pixels=10,
             radius_max_pixels=4,
             line_width_min_pixels=0.01,
             get_position="[lon, lat]",
-            get_fill_color=[200, 27, 27],
-            get_line_color=[0, 0, 0],
+            get_fill_color=[220, 20, 20, 255],
+            get_line_color=[120, 0, 0, 255],
         )
 
         selected = pd.DataFrame(self.file_name, index=[0])
         layer2 = pdk.Layer(
             "ScatterplotLayer",
             selected,
-            pickable=True,
-            opacity=1,
+            id="selected-weather-station",
+            pickable=False,
+            opacity=1.0,
             filled=True,
+            stroked=True,
             radius_scale=2,
             radius_min_pixels=10,
             radius_max_pixels=7,
             line_width_min_pixels=0.01,
             get_position="[lon, lat]",
-            get_fill_color=[16, 12, 200],
-            get_line_color=[0, 0, 0],
+            get_fill_color=[0, 82, 255, 255],
+            get_line_color=[0, 35, 130, 255],
         )
 
         view_state = pdk.ViewState(
@@ -1484,13 +1558,29 @@ class EPWHelper:
 
         r = pdk.Deck(
             layers=[layer, layer2],
-            map_style="mapbox://styles/mapbox/streets-v11",
             initial_view_state=view_state,
             tooltip={
                 "html": "<b>Title: </b> {title} <br />"
                 "<b>Latitude: </b> {lat} <br /> "
                 "<b>Longitude: </b> {lon} <br /> "
             },
+            **_weather_basemap_kwargs(),
         )
 
-        st.sidebar.pydeck_chart(r)
+        # Streamlit fades unselected objects after a pydeck selection. Changing
+        # the widget identity with the selected station consumes the click and
+        # clears that transient visual selection on the following rerun.
+        map_widget_key = f"weather_map:{self.file_name['file_url']}"
+
+        def select_weather_data():
+            st.session_state["weather_map"] = st.session_state.get(map_widget_key)
+            self._select_weather_data_from_map()
+
+        st.sidebar.pydeck_chart(
+            r,
+            height=300,
+            key=map_widget_key,
+            on_select=select_weather_data,
+            selection_mode="single-object",
+        )
+        st.sidebar.caption("🔴 Available weather data   🔵 Selected weather data")

@@ -1,5 +1,5 @@
 pandas==1.*
-streamlit==1.*
+streamlit>=1.50,<2
 matplotlib==3.*
 pydeck==0.*
 numpy==1.*
