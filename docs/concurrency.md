@@ -4,6 +4,12 @@ PyClimWebApp remains a Streamlit application. A framework rewrite is not needed
 to make the present workload safe: most failures came from shared process state,
 not from Streamlit's session model.
 
+Streamlit is pinned to 1.61.1 because it contains the WebSocket session reconnect
+fix and passed the application's real-browser reconnect checks. Version 1.62.0
+could leave a reconnected browser permanently on the loading skeleton without
+starting a script run; retest this pin when a later Streamlit release addresses
+that regression.
+
 ## What was unsafe
 
 - `matplotlib.pyplot` maintains process-global figure and current-axis state.
