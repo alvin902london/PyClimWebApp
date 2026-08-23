@@ -42,3 +42,13 @@ def test_render_transactions_are_serialized_and_isolated():
         with Image.open(io.BytesIO(payload)) as image:
             assert image.format == "PNG"
             assert image.size == (240, 160)
+
+
+def test_default_figure_output_is_300_dpi_jpeg():
+    figure, axis = subplots(figsize=(2, 1))
+    axis.plot([0, 1], [0, 1])
+    payload = figure_to_bytes(figure)
+    with Image.open(io.BytesIO(payload)) as image:
+        assert image.format == "JPEG"
+        assert image.size == (600, 300)
+        assert image.info["dpi"] == (300, 300)

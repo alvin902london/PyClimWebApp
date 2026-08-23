@@ -25,27 +25,29 @@ that regression.
 ## Implemented model
 
 - Figures are built through Matplotlib's object-oriented `Figure` and Agg canvas
-  APIs. A process-wide re-entrant lock covers figure construction and image
-  serialization, not Streamlit controls or calculations.
+  APIs. A process-wide re-entrant lock covers each complete create–mutate–serialize
+  transaction, not Streamlit controls or climate calculations.
 - NumPy error handling is scoped with `numpy.errstate`.
-- Annual irradiation calculation is separated from rendering, cached by immutable
-  inputs, and protected by a bounded semaphore. Set
+- Annual irradiation calculation runs only on a final-artifact cache miss and is
+  protected by a bounded semaphore. Set
   `PYCLIM_MAX_HEAVY_ANALYSES` to tune the default limit of at most two concurrent
   heavy calculations per process.
 - EPW ZIPs are downloaded first into bounded buffers over approved HTTPS, safely
   extracted in memory, and cached for seven days. Parsed climate arrays are
   immutable and held in a bounded 24-hour cache; mutable parser objects are not shared.
 
-Final annual-irradiation artifacts are disk-cached with a renderer-version key,
-so cache hits bypass Matplotlib. A process pool is deliberately avoided because
-duplicating Matplotlib and NumPy is unsuitable for the 1 GB target.
+Final artifacts for every chart family are disk-cached with a renderer-version
+key, so cache hits bypass Matplotlib. Sun Path, Solar Geometry, and both
+Psychrometric figures also bypass their calculations on a warm hit. A process
+pool is deliberately avoided because duplicating Matplotlib and NumPy is
+unsuitable for the 1 GB target.
 
 ## Verification
 
 - Calculation tests verify scalar/vector stability and that NumPy's global error
   policy is unchanged.
-- EPW tests cover independent in-memory parsing, invalid input, disallowed hosts,
-  and oversized responses.
+- EPW tests cover single-decode in-memory parsing, BOM and Windows-1252 headers,
+  nine-column projection, invalid input, disallowed hosts, and oversized responses.
 - A threaded rendering test creates 64 distinct images across eight workers and
   proves plotting transactions do not overlap or cross-contaminate output.
 - Ten independent Streamlit `AppTest` sessions exercise separate selections and

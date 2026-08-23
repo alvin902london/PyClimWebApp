@@ -49,7 +49,7 @@ def render_lock() -> RLock:
     return _MATPLOTLIB_LOCK
 
 
-def figure_to_bytes(figure: Figure, image_format: str = "jpg", dpi: int = 150) -> bytes:
+def figure_to_bytes(figure: Figure, image_format: str = "jpg", dpi: int = 300) -> bytes:
     """Serialize a figure while participating in the shared render transaction."""
 
     try:

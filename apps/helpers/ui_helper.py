@@ -1,34 +1,11 @@
 import streamlit as st
 
-from .artifacts import display_artifact
-from .models import ChartArtifact
-from .perf import timed
-from .plotting import figure_to_bytes
-
-# from io import BytesIO
-
-
 # General naming convention:
 # func(): methods to be called by user
 # _func(): assisting methods called by system
 class UIHelper:
     def __init__(self):
         self._days_in_a_month()
-
-    def display_figure(self, figure, filename, format, width, height):
-        with timed("chart_render", filename=filename):
-            image_bytes = figure_to_bytes(figure, format, dpi=150)
-        safe_filename = "".join(
-            character if character.isalnum() or character in "-_. " else "_"
-            for character in filename
-        ).strip()
-        display_artifact(ChartArtifact(
-            image_bytes=image_bytes,
-            mime_type="image/jpeg" if format in {"jpg", "jpeg"} else f"image/{format}",
-            filename=f"{safe_filename}.{format}",
-            display_width=width,
-            display_height=height,
-        ))
 
     # def format_selector(self):
     #     options = ['jpg', 'png', 'svg', 'pdf']
@@ -92,16 +69,6 @@ class UIHelper:
             # Reset days that do not exist in the newly selected month.
             st.session_state[day] = 1
 
-    def normalize_time_filter(self, feature):
-        """Clamp submitted days to their selected month without widget callbacks."""
-        for boundary in ("start", "end"):
-            month_key = f"{feature}_{boundary}_month"
-            day_key = f"{feature}_{boundary}_day"
-            month = st.session_state.get(month_key)
-            if month and day_key in st.session_state:
-                maximum = len(self.days[month["value"] - 1])
-                st.session_state[day_key] = min(st.session_state[day_key], maximum)
-
     # This is the main method to display the time filter dropdowns.
     def time_filter(self, feature, container=None):
         container = container or st.sidebar
@@ -139,11 +106,8 @@ class UIHelper:
             else 11
         )
 
-        # Forms intentionally do not rerun as fields are edited. Fixed day choices
-        # avoid forbidden widget callbacks; the submit callback clamps dates such
-        # as 31 February before the filtering rerun starts.
-        start_days = list(range(1, 32))
-        end_days = list(range(1, 32))
+        start_days = self.days[start_month_index]
+        end_days = self.days[end_month_index]
 
         # Set the dropdowns to display the previously selected day if applicable
         start_day_index = (
@@ -152,7 +116,7 @@ class UIHelper:
         end_day_index = (
             st.session_state[end_day] - 1
             if end_day in st.session_state
-            else 30
+            else end_days.index(max(end_days))
         )
 
         # Set the dropdowns to display the previously selected hour if applicable
@@ -172,6 +136,8 @@ class UIHelper:
             key=start_month,
             index=start_month_index,
             help="This filter controls the range of data points that are plotted",
+            on_change=self._check_day,
+            args=["start"],
         )
         col2.selectbox(
             "End Month",
@@ -180,6 +146,8 @@ class UIHelper:
             key=end_month,
             index=end_month_index,
             help="This filter controls the range of data points that are plotted",
+            on_change=self._check_day,
+            args=["end"],
         )
         col1.selectbox(
             "Start Day",

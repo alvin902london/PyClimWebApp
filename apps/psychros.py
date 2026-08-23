@@ -1,277 +1,213 @@
-##########################################################################################
-# PyClim was developed by Prof. Darren Robinson (University of Sheffield, 2019).         #
-# PyClim produces a range of graphs and statistics to support the analysis of climate    #
-# data, to support architectural / engineering / technology students to develop their    #
-# early-stage bioclimatic design concepts.                                               #
-##########################################################################################
+"""Cached psychrometric chart renderers."""
 
-# ////////////////////////////////////////////////////////////////////////////////////
-# CREATE A CLASS TO CREATE THE CHART, AND PASS ARRAYS WITH THE DATA TO BE PLOTTED
-# ////////////////////////////////////////////////////////////////////////////////////
+from __future__ import annotations
 
-# This module creates a psychrometric chart for the plotting of climate data
-# It also creates a second chart with data translated along the wet bulb line
-# to a defined fraction of the wbtd, to mimic adiabatic (evaporative) cooling.
+from dataclasses import dataclass
 
 import numpy as np
 import streamlit as st
 
 from .ClimAnalFunctions import g, g2, g_dry_wet, g_dry_wet2, tsat, twetrh2
-from .helpers.plotting import subplots
+from .helpers.artifacts import artifact_key, display_artifact, get_or_render
+from .helpers.dataset_identity import dataset_identity
+from .helpers.models import ChartArtifact
+from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
 
 MONTHLY_COLOURS = (
     "firebrick", "salmon", "darkorange", "orange", "gold", "yellow",
     "yellowgreen", "green", "olive", "cyan", "skyblue", "blue",
 )
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+RAW_TITLE = "Hourly climate data plotted on a psychrometric chart (raw weather data, not transformed)"
+COOLED_TITLE = "Hourly climate data plotted on a psychrometric chart (data transformed to emulate direct evaporative cooling)"
+
+
+@dataclass(frozen=True)
+class PsychrometricParameters:
+    plot_monthly: bool
+    filter_applied: bool
+    colour: str
+    day_counts: tuple[int, ...]
+    hour_range: int
+
+
+@dataclass(frozen=True)
+class EvaporativeCoolingParameters:
+    lower_limit_temperature: float
+    efficiency: float
+    colour: str
+
+
+def _psychrometric_grid(axis) -> None:
+    """Draw the identical shared RH, moisture, DBT, and WBT grid."""
+    temperature_x, moisture_y = [], []
+    for humidity in range(10, 110, 10):
+        for temperature in range(-10, 61):
+            temperature_x.append(temperature)
+            moisture_y.append(g(temperature, humidity))
+        axis.plot(temperature_x, moisture_y, lw=1, color="darkgray")
+        temperature_x.clear()
+        moisture_y.clear()
+    moisture = 0
+    while moisture <= 0.03:
+        moisture += 0.005
+        temperature_x.extend((tsat(moisture), 60))
+        moisture_y.extend((moisture, moisture))
+        axis.plot(temperature_x, moisture_y, lw=1, color="darkgray")
+        temperature_x.clear()
+        moisture_y.clear()
+    for temperature in range(-10, 60, 5):
+        saturated = min(0.3, g_dry_wet(temperature, temperature))
+        temperature_x.extend((temperature, temperature))
+        moisture_y.extend((0, saturated))
+        axis.plot(temperature_x, moisture_y, lw=1, color="darkgray")
+        temperature_x.clear()
+        moisture_y.clear()
+    for wet_bulb in range(-10, 40, 5):
+        for dry_bulb in range(-10, 61):
+            moisture = g_dry_wet(dry_bulb, wet_bulb)
+            if dry_bulb >= wet_bulb:
+                temperature_x.append(dry_bulb)
+                moisture_y.append(moisture)
+        axis.plot(temperature_x, moisture_y, lw=1, color="darkgray")
+        temperature_x.clear()
+        moisture_y.clear()
+
+
+def _finish_chart(figure, axis, title: str, *, legend: bool = False) -> ChartArtifact:
+    axis.axis(ymin=0, ymax=0.03)
+    axis.axis(xmin=-10, xmax=60)
+    axis.set_xlabel("Dry bulb temperature, $^o$C")
+    axis.set_ylabel("Moisture content, kg/kg (dry air)")
+    axis.axvline(x=60, color="lightgrey")
+    axis.set_title(title, loc="center")
+    if legend:
+        axis.legend(loc="upper left", frameon=False)
+    safe = "".join(c if c.isalnum() or c in "-_. " else "_" for c in title).strip()
+    return ChartArtifact(
+        figure_to_bytes(figure, "jpg", dpi=300), "image/jpeg", safe + ".jpg",
+        700, 700 / 3 * 2,
+    )
+
+
+@serialized_matplotlib
+def render_psychrometric_raw(
+    temperature, relative_humidity, parameters: PsychrometricParameters,
+) -> ChartArtifact:
+    dry = np.asarray(temperature, dtype=float)
+    climate_moisture = g2(dry, np.asarray(relative_humidity, dtype=float))
+    figure, axis = subplots(1, 1, figsize=(12, 8), tight_layout=True)
+    _psychrometric_grid(axis)
+    if not parameters.plot_monthly:
+        axis.scatter(dry.tolist(), climate_moisture, c="red", alpha=0.5, s=5)
+    else:
+        cumulative_hour = 0
+        for month in range(1, 13):
+            monthly_moisture, monthly_temperature = [], []
+            for _day in range(parameters.day_counts[month - 1]):
+                for _hour in range(1, parameters.hour_range):
+                    monthly_moisture.append(climate_moisture[cumulative_hour])
+                    monthly_temperature.append(dry[cumulative_hour])
+                    cumulative_hour += 1
+            axis.scatter(
+                monthly_temperature, monthly_moisture,
+                c=(parameters.colour if parameters.filter_applied
+                   else MONTHLY_COLOURS[11 - month]),
+                label="" if parameters.filter_applied else MONTHS[month - 1],
+                s=6, alpha=0.9,
+            )
+    return _finish_chart(
+        figure, axis, RAW_TITLE, legend=not parameters.filter_applied,
+    )
+
+
+@serialized_matplotlib
+def render_psychrometric_cooled(
+    temperature, relative_humidity, parameters: EvaporativeCoolingParameters,
+) -> ChartArtifact:
+    dry = np.asarray(temperature, dtype=float)
+    humidity = np.asarray(relative_humidity, dtype=float)
+    climate_moisture = g2(dry, humidity)
+    figure, axis = subplots(1, 1, figsize=(12, 8), tight_layout=True)
+    _psychrometric_grid(axis)
+    wet = twetrh2(dry, humidity, False)
+    # MartinezLimit was and remains enabled in the original implementation.
+    lower_limit = 29 + climate_moisture / -0.0055
+    cooled = dry - parameters.efficiency * (dry - wet)
+    shifted_temperature = np.where(dry >= lower_limit, cooled, dry)
+    shifted_moisture = np.where(
+        dry >= lower_limit,
+        g_dry_wet2(shifted_temperature, wet), climate_moisture,
+    )
+    axis.scatter(
+        shifted_temperature.tolist(), shifted_moisture.tolist(),
+        c=parameters.colour, alpha=0.5, s=5,
+    )
+    return _finish_chart(figure, axis, COOLED_TITLE)
+
+
+def _filter_grouping(epw, filter_applied: bool) -> tuple[tuple[int, ...], int]:
+    day_counts = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    hour_range = 25
+    if filter_applied:
+        day_counts = [
+            len(epw.dataframe.loc[epw.dataframe["Month"] == month, "Day"].unique())
+            for month in range(1, 13)
+        ]
+        selected = epw.time_filter
+        hour_range = (
+            selected.end_hour - selected.start_hour + 2
+            if selected.end_hour >= selected.start_hour
+            else (24 - selected.start_hour) + (selected.end_hour - 1) + 2
+        )
+    return tuple(day_counts), hour_range
 
 
 def app(app, epw, ui):
     st.write("# " + app["title"])
-
-    temp_list = []
-    rh_list = []
-
-    min_temp = min(np.array(epw.dataframe["Dry Bulb Temperature"]))
-    # max_temp = max(np.array(epw.dataframe['Dry Bulb Temperature']))
-    # min_temp = min(np.array(epw.file_list[3:])[:,3])
-    # max_temp = max(np.array(epw.file_list[3:])[:,3])
-    MartinezLimit = True
-    with st.sidebar.form(key="psychros_controls"):
-        ui.time_filter(app["file_title"], container=st)
-        PlotMonthly = st.checkbox(
-            "Plot Monthly", value=True,
-            help="If FALSE then there is no distinction between data points for different months",
-        )
-        PlotEvapCool = st.checkbox(
-            "PlotEvapCool", value=True, help="Efficiency of the evaporative cooling process"
-        )
-        colour = st.color_picker(
-            "Colour Picker", value="#0C791A",
-            help="Sets the colour of the evaporative-cooling chart below.",
-        )
-        LLdbt = st.number_input(
-            "LLdbt",
-            min_value=float(min_temp),
-            value=25.0,
-            step=0.5,
+    epw.ensure_dataframe()
+    minimum_temperature = float(epw.dataframe["Dry Bulb Temperature"].min())
+    ui.time_filter(app["file_title"])
+    plot_monthly = st.sidebar.checkbox(
+        "Plot Monthly", value=True,
+        help="If FALSE then there is no distinction between data points for different months",
+    )
+    plot_evaporative = st.sidebar.checkbox(
+        "PlotEvapCool", value=True,
+        help="Efficiency of the evaporative cooling process",
+    )
+    colour = st.sidebar.color_picker(
+        "Colour Picker", value="#0C791A",
+        help="By default when applying filters, all data should be plotted in the same colour",
+    )
+    with st.sidebar.form(key="psychros"):
+        lower_limit = st.number_input(
+            "LLdbt", min_value=minimum_temperature, value=25.0, step=0.5,
             help="Temperature above which data points are shifted to mimic evaporative cooling",
-        )  # lower limit of temperature: above which data is shifted
-        EvapCoolEff = st.slider(
-            "EvapCoolEff", 0.0, 1.0, 0.7,
-            help="If TRUE then a separate plot is produced with evaporative cooling mimicked",
         )
-        st.form_submit_button(
-            label="Apply changes",
-            on_click=ui.normalize_time_filter,
-            args=(app["file_title"],),
-        )
-    Screen = False  # so that wbt not t_screen is calculated
+        st.form_submit_button(label="Apply Change")
+    efficiency = st.sidebar.slider(
+        "EvapCoolEff", 0.0, 1.0, 0.7,
+        help="If TRUE then a separate plot is produced with evaporative cooling mimicked",
+    )
 
-    # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-    # READ IN THE CLIMATE DATA TO PLOT
-    # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-
-    # this popuates lists with the corresponding data
-    temp_list = epw.dataframe["Dry Bulb Temperature"].values.tolist()
-    rh_list = epw.dataframe["Relative Humidity"].values.tolist()
-    climate_g = g2(np.asarray(temp_list), np.asarray(rh_list))
-
-    # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-    # NOW: CREATE THE PSYCHROMETRIC CHART
-    # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-
-    fig, ax = subplots(1, 1, figsize=(12, 8), tight_layout=True)
-
-    # Default values if dataset is not filtered
-    daynum_list = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    hour_range = 25
-    # Calculate number of days each month & number of hours daily if dataset is filtered
+    temperature = epw.dataframe["Dry Bulb Temperature"].to_numpy(copy=False)
+    humidity = epw.dataframe["Relative Humidity"].to_numpy(copy=False)
     filter_applied = ui.is_filter_applied(app["file_title"])
-    if filter_applied:
-        for i in range(1, 13):
-            daynum_list[i - 1] = len(
-                epw.dataframe[epw.dataframe["Month"] == i]["Day"].unique()
-            )
-        hour_range = (
-            (
-                st.session_state.psychros_end_hour
-                - st.session_state.psychros_start_hour
-                + 2
-            )
-            if (
-                st.session_state.psychros_end_hour
-                >= st.session_state.psychros_start_hour
-            )
-            else (
-                (24 - st.session_state.psychros_start_hour)
-                + (st.session_state.psychros_end_hour - 1)
-                + 2
-            )
-        )
-
-    temp_x_list = []
-    g_y_list = []
-    for rh in range(10, 110, 10):
-        for temp in range(-10, 61):
-            temp_x_list.append(temp)
-            g_y_list.append(g(temp, rh))
-        ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-        temp_x_list.clear()
-        g_y_list.clear()
-
-    mc = 0
-    while mc <= 0.03:
-        mc = mc + 0.005
-        temp_x_list.append(tsat(mc))
-        g_y_list.append(mc)
-        temp_x_list.append(60)
-        g_y_list.append(mc)
-        ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-        temp_x_list.clear()
-        g_y_list.clear()
-
-    for temp in range(-10, 60, 5):
-        gsat = g_dry_wet(temp, temp)
-        gsat = min(0.3, gsat)
-        temp_x_list.append(temp)
-        g_y_list.append(0)
-        temp_x_list.append(temp)
-        g_y_list.append(gsat)
-        ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-        temp_x_list.clear()
-        g_y_list.clear()
-
-    for wbt in range(-10, 40, 5):
-        for dbt in range(-10, 61, 1):
-            mc = g_dry_wet(dbt, wbt)
-            if dbt >= wbt:
-                temp_x_list.append(dbt)
-                g_y_list.append(mc)
-        ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-        temp_x_list.clear()
-        g_y_list.clear()
-
-    # #XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-    # #NOW: PLOT THE DATA
-    # #XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-
-    if not PlotMonthly:
-        ax.scatter(temp_list, climate_g, c="red", alpha=0.5, s=5)
-    else:
-        cumhour = 0
-        Month_list = [
-            "Jan",
-            "Feb",
-            "Mar",
-            "Apr",
-            "May",
-            "Jun",
-            "Jul",
-            "Aug",
-            "Sep",
-            "Oct",
-            "Nov",
-            "Dec",
-        ]
-        Monthly_g = []
-        Monthly_t = []
-        for month in range(1, 13):
-            for days in range(daynum_list[month - 1]):
-                for hours in range(1, hour_range):
-                    Monthly_g.append(climate_g[cumhour])
-                    Monthly_t.append(temp_list[cumhour])
-                    cumhour = cumhour + 1
-            ax.scatter(
-                Monthly_t,
-                Monthly_g,
-                c=colour if filter_applied else MONTHLY_COLOURS[11 - month],
-                label="" if filter_applied else (Month_list[month - 1]),
-                s=6,
-                alpha=0.9,
-            )
-            Monthly_t.clear()
-            Monthly_g.clear()
-
-    ax.axis(ymin=-0, ymax=0.03)
-    ax.axis(xmin=-10, xmax=60)
-    ax.set_xlabel("Dry bulb temperature, $^o$C")
-    ax.set_ylabel("Moisture content, kg/kg (dry air)")
-
-    ax.axvline(x=60, color="lightgrey")
-    fig_title = "Hourly climate data plotted on a psychrometric chart (raw weather data, not transformed)"
-    ax.set_title(fig_title, loc="center")
-    if not filter_applied:
-        ax.legend(loc="upper left", frameon=False)
-
-    ui.display_figure(fig, fig_title, "jpg", 700, 700 / 3 * 2)
-
-    if PlotEvapCool:
-        # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-        # RE-CREATE THE PSYCHROMETRIC CHART AND PLOT EVAP-COOLED DATA
-        # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-
-        fig, ax = subplots(1, 1, figsize=(12, 8), tight_layout=True)
-
-        temp_x_list = []
-        g_y_list = []
-        for rh in range(10, 110, 10):
-            for temp in range(-10, 61):
-                temp_x_list.append(temp)
-                g_y_list.append(g(temp, rh))
-            ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-            temp_x_list.clear()
-            g_y_list.clear()
-
-        mc = 0
-        while mc <= 0.03:
-            mc = mc + 0.005
-            temp_x_list.append(tsat(mc))
-            g_y_list.append(mc)
-            temp_x_list.append(60)
-            g_y_list.append(mc)
-            ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-            temp_x_list.clear()
-            g_y_list.clear()
-
-        for temp in range(-10, 60, 5):
-            gsat = g_dry_wet(temp, temp)
-            gsat = min(0.3, gsat)
-            temp_x_list.append(temp)
-            g_y_list.append(0)
-            temp_x_list.append(temp)
-            g_y_list.append(gsat)
-            ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-            temp_x_list.clear()
-            g_y_list.clear()
-
-        for wbt in range(-10, 40, 5):
-            for dbt in range(-10, 61, 1):
-                mc = g_dry_wet(dbt, wbt)
-                if dbt >= wbt:
-                    temp_x_list.append(dbt)
-                    g_y_list.append(mc)
-            ax.plot(temp_x_list, g_y_list, lw=1, color="darkgray")
-            temp_x_list.clear()
-            g_y_list.clear()
-
-        dry = np.asarray(temp_list, dtype=float)
-        wet = twetrh2(dry, np.asarray(rh_list, dtype=float), Screen)
-        lower_limit = 29 + climate_g / -0.0055 if MartinezLimit else LLdbt
-        cooled = dry - EvapCoolEff * (dry - wet)
-        shifted_temp = np.where(dry >= lower_limit, cooled, dry)
-        shifted_g = np.where(
-            dry >= lower_limit, g_dry_wet2(shifted_temp, wet), climate_g
-        )
-        shifted_temp_list, shifted_g_list = shifted_temp.tolist(), shifted_g.tolist()
-
-        ax.scatter(shifted_temp_list, shifted_g_list, c=colour, alpha=0.5, s=5)
-        ax.axis(ymin=-0, ymax=0.03)
-        ax.axis(xmin=-10, xmax=60)
-        ax.set_xlabel("Dry bulb temperature, $^o$C")
-        ax.set_ylabel("Moisture content, kg/kg (dry air)")
-
-        ax.axvline(x=60, color="lightgrey")
-        fig_title = "Hourly climate data plotted on a psychrometric chart (data transformed to emulate direct evaporative cooling)"
-        ax.set_title(fig_title, loc="center")
-
-        ui.display_figure(fig, fig_title, "jpg", 700, 700 / 3 * 2)
+    day_counts, hour_range = _filter_grouping(epw, filter_applied)
+    raw_parameters = PsychrometricParameters(
+        plot_monthly, filter_applied, colour, day_counts, hour_range,
+    )
+    identity = dataset_identity(epw)
+    display_artifact(get_or_render(
+        artifact_key("psychrometric_raw", identity, (raw_parameters, epw.time_filter)),
+        lambda: render_psychrometric_raw(temperature, humidity, raw_parameters),
+    ))
+    if plot_evaporative:
+        cooled_parameters = EvaporativeCoolingParameters(lower_limit, efficiency, colour)
+        display_artifact(get_or_render(
+            artifact_key("psychrometric_cooled", identity, (cooled_parameters, epw.time_filter)),
+            lambda: render_psychrometric_cooled(
+                temperature, humidity, cooled_parameters,
+            ),
+        ))

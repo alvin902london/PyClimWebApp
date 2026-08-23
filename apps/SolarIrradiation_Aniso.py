@@ -29,6 +29,7 @@ from .ClimAnalFunctions import (
 )
 from .helpers.artifacts import artifact_key, display_artifact, get_or_render
 from .helpers.capacity import AnalysisCapacityError, heavy_analysis_slot
+from .helpers.dataset_identity import dataset_identity
 from .helpers.models import ChartArtifact
 from .helpers.perf import timed
 from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
@@ -54,48 +55,47 @@ class AnnualIrradiationParameters:
 def app(app, epw, ui, timeshift=timeshift, groundref=groundref):
     st.write("# " + app["title"])
 
-    with st.sidebar.form("annual_irradiation_controls"):
-        DiffuseOnly = st.checkbox(
-            "DiffuseOnly", value=False,
-            help="If TRUE then only diffuse irradiation is calculated; otherwise direct is also included",
-        )
-        isotropic = st.checkbox(
-            "isotropic", value=False,
-            help="If TRUE then simpler calculations are used for an isotropic sky",
-        )
-        groundref = st.number_input("groundref", 0.0, 1.0, groundref, 0.5)
-        timeshift = st.slider(
-            "Timeshift", -0.5, 0.5, timeshift, 0.5,
-            help="This is to handle timing conventions relating to climate data collection",
-        )
-        st.form_submit_button("Apply changes")
+    DiffuseOnly = st.sidebar.checkbox(
+        "DiffuseOnly", value=False,
+        help="If TRUE then only diffuse irradiation is calculated; otherwise direct is also included",
+    )
+    isotropic = st.sidebar.checkbox(
+        "isotropic", value=False,
+        help="If TRUE then simpler calculations are used for an isotropic sky",
+    )
+    groundref = st.sidebar.number_input("groundref", 0.0, 1.0, groundref, 0.5)
+    timeshift = st.sidebar.slider(
+        "Timeshift", -0.5, 0.5, timeshift, 0.5,
+        help="This is to handle timing conventions relating to climate data collection",
+    )
 
+    parameters = AnnualIrradiationParameters(timeshift, isotropic, DiffuseOnly, groundref)
+    dataset = getattr(epw, "dataset", None)
+    global_values = (
+        dataset.global_horizontal_radiation if dataset is not None
+        else epw.dataframe["Global Horizontal Radiation"].to_numpy(copy=False)
+    )
+    diffuse_values = (
+        dataset.diffuse_horizontal_radiation if dataset is not None
+        else epw.dataframe["Diffuse Horizontal Radiation"].to_numpy(copy=False)
+    )
     try:
-        annualirrad_list = calculate_annual_irradiation(
-            epw.dataframe["Global Horizontal Radiation"].to_numpy(),
-            epw.dataframe["Diffuse Horizontal Radiation"].to_numpy(),
-            epw.lat,
-            epw.lng,
-            epw.timezone,
-            timeshift,
-            isotropic,
-            DiffuseOnly,
-            groundref,
+        artifact = get_or_render(
+            artifact_key("annual_irradiation", dataset_identity(epw), parameters),
+            lambda: render_annual_irradiation(
+                calculate_annual_irradiation(
+                    global_values, diffuse_values, epw.lat, epw.lng, epw.timezone,
+                    timeshift, isotropic, DiffuseOnly, groundref,
+                ),
+                isotropic,
+            ),
         )
     except AnalysisCapacityError as exc:
         st.warning(str(exc))
         return
-
-    parameters = AnnualIrradiationParameters(timeshift, isotropic, DiffuseOnly, groundref)
-    station_id = getattr(getattr(epw, "dataset", None), "station_id", epw.file_name.get("station_id", epw.file_name["file_url"]))
-    artifact = get_or_render(
-        artifact_key("annual_irradiation", station_id, parameters),
-        lambda: render_annual_irradiation(annualirrad_list, isotropic),
-    )
     display_artifact(artifact)
 
 
-@st.cache_data(ttl=60 * 60, max_entries=128, show_spinner=False)
 def calculate_annual_irradiation(
     global_list,
     diffuse_list,
@@ -186,7 +186,7 @@ def render_annual_irradiation(annualirrad_list, isotropic):
     ax.set_xlabel("Collector azimuth, deg")
     ax.set_ylabel("Collector tilt, deg")
     return ChartArtifact(
-        image_bytes=figure_to_bytes(fig, "jpg", dpi=150),
+        image_bytes=figure_to_bytes(fig, "jpg", dpi=300),
         mime_type="image/jpeg",
         filename=fig_title + ".jpg",
         display_width=800,

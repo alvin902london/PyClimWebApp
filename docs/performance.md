@@ -20,36 +20,41 @@ Measurements before the bandwidth pass (2026-08-23):
 
 ## Local result
 
-The station catalog and map are now absent from ordinary reruns. The on-demand
-picker serializes no more than 100 URL-free records. Deterministic candidate JSON
-is 8,757 bytes (2,690 bytes gzip), and a real browser picker update was 28,632
-uncompressed WebSocket bytes, both below the 50 KB picker budget.
+The permanent picker retains all 3,034 stations in its dropdown and map. PyDeck's
+semantically identical compact JSON specification is 282,136 bytes before
+WebSocket compression, down from roughly 484 KB, and contains no catalogue or
+ZIP URLs. Labels, searchable text, hierarchy indexes, map records, and bounded
+filter results are reused across reruns instead of being rebuilt.
 
 A warm local Chromium run against Streamlit directly (without nginx compression)
-recorded 4,975 WebSocket bytes and 21,685 media bytes for a chart change. The
-same browser transferred only 97,720 media bytes across 30 alternating chart
-reruns because content-addressed images were reused. The measured server RSS was
-209,682,432 bytes after five reruns and 199,131,136 bytes after thirty (no growth).
-This models roughly 5 MB of application messages for 1,000 comparable reruns,
-plus one-time chart media, comfortably below the 200 MB transfer objective.
+on 2026-08-23 recorded 7,440 WebSocket bytes for Weather navigation and 244,269
+bytes of display-sized media for all eight charts. The picker update was 29,059
+WebSocket bytes. Across 30 About-to-Weather reruns, media response accounting was
+769,114 bytes total; the measured server RSS was 236,126,208 bytes after five
+reruns and 233,390,080 bytes after thirty (a 2.7 MB decrease). Full 300-DPI JPG
+download artifacts total 2,051,386 bytes, remain deferred until clicked, and are
+well below the live site's 6.62 MB duplicated WebSocket delivery.
 
 All eight Weather Analysis artifacts were measured independently:
 
 | Chart | Bytes |
 | --- | ---: |
-| Ground temperature | 44,880 |
-| Temperature distribution | 69,749 |
-| Wind distribution | 47,636 |
-| Illuminance availability | 46,763 |
-| Monthly degree days | 73,924 |
-| Violin plots | 118,978 |
-| Solar availability | 74,337 |
-| Daylight availability | 95,759 |
+| Ground temperature | 233,596 |
+| Temperature distribution | 180,809 |
+| Wind distribution | 156,807 |
+| Illuminance availability | 124,584 |
+| Monthly degree days | 149,378 |
+| Violin plots | 306,926 |
+| Solar availability | 460,688 |
+| Daylight availability | 438,598 |
 
-The largest is 119 KB, below both the 500 KB hard target and 250 KB preference.
-Weather shared calculation took 1.31 ms on the development machine; only the
-selected figure is constructed, and final artifacts are cached by station,
-committed parameters, selected chart, and renderer version.
+The largest is 461 KB. Weather statistics are calculated once, while each of the
+eight figures has an independent artifact key and bypasses Matplotlib on a cache
+hit. A cached ten-context Chromium run completed without deadlock; Weather p95
+was 3.13 seconds on the development host. Starting ten contexts against an empty
+disk cache also completed without duplicate-render deadlock; Weather p95 was
+5.70 seconds and post-run RSS was approximately 599 MB. Production latency
+remains a Lightsail gate rather than a claimed pass.
 
 A ten-context local Chromium stress run left the Streamlit process at 205 MB RSS.
 Its browser-side p95 latency exceeded the one-second production target while ten
@@ -66,9 +71,10 @@ PYCLIM_BENCHMARK_PID=$(pgrep -f 'streamlit run app.py') \
 python benchmarks/browser_performance.py
 ```
 
-The suite uses the current `Page:` control and reports encoded HTTP content
-lengths, received/sent WebSocket frames, media transfer, station-picker size,
-reconnect latency, thirty repeated reruns, RSS growth, and ten-session p95.
+The suite uses the current `Analysis Tools:` control and reports encoded HTTP
+content lengths, received/sent WebSocket frames, all-eight-chart media transfer,
+station-picker size, reconnect latency, thirty repeated reruns, RSS growth, and
+ten-session p95.
 Run it through nginx on Lightsail: direct Streamlit measurements do not exercise
 WebSocket compression or immutable nginx cache headers.
 
@@ -77,7 +83,8 @@ WebSocket compression or immutable nginx cache headers.
 Before public traffic, append the Lightsail results here and verify:
 
 - ordinary application messages below 40 KB uncompressed (15 KB compressed target);
-- picker messages below 50 KB and no more than 100 candidates;
+- the full 3,034-station picker specification below 300 KB before WebSocket
+  compression, with no catalogue URLs in browser records;
 - no repeated media body for an identical content-addressed chart;
 - 30-rerun RSS growth no greater than 10 MB after rerun five;
 - ten cached sessions below 500 MB steady RSS and p95 below one second;

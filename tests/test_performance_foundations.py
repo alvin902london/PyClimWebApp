@@ -93,6 +93,28 @@ def test_identical_artifact_request_renders_once(monkeypatch, tmp_path):
     assert calls == 1
 
 
+def test_display_reuses_jpeg_bytes_and_defers_download(monkeypatch):
+    calls = {}
+    artifact = ChartArtifact(b"jpeg", "image/jpeg", "chart.jpg", 700, 350)
+    monkeypatch.setattr(artifacts.st, "image", lambda data, **kwargs: calls.update(
+        image=data, image_options=kwargs
+    ))
+    monkeypatch.setattr(artifacts.st, "download_button", lambda label, **kwargs: calls.update(
+        label=label, download_options=kwargs
+    ))
+
+    artifacts.display_artifact(artifact)
+
+    assert calls["image"] is artifact.image_bytes
+    assert calls["image_options"] == {"width": 700}
+    assert calls["label"] == "Download figure JPG"
+    assert calls["download_options"]["file_name"].endswith(".jpg")
+    assert calls["download_options"]["mime"] == "image/jpeg"
+    assert calls["download_options"]["on_click"] == "ignore"
+    assert callable(calls["download_options"]["data"])
+    assert calls["download_options"]["data"]() is artifact.image_bytes
+
+
 def test_bundled_catalog_is_stable_sorted_and_compact():
     records = load_catalog()
     assert len(records) > 3_000
@@ -144,6 +166,27 @@ def test_parsed_dataset_resource_is_shared_without_copies(monkeypatch, epw_bytes
     first = epw_helper.load_epw_dataset(record)
     second = epw_helper.load_epw_dataset(record)
     assert first is second
+
+
+def test_catalogue_dataset_dataframe_is_materialized_only_on_demand(monkeypatch, epw_bytes):
+    record = CatalogRecord(
+        "lazy-frame", "r", "c", None, "test",
+        "https://energyplus-weather.s3.amazonaws.com/lazy.epw", None, -1.5, 53.4,
+    )
+    dataset = epw_helper.EPWDataset(
+        station_id=record.station_id, metadata={"LOCATION": ("x",)},
+        latitude=53.4, longitude=-1.5, timezone=0,
+        month=[1], day=[1], hour=[1], dry_bulb_temperature=[10],
+        relative_humidity=[60], global_horizontal_radiation=[250],
+        diffuse_horizontal_radiation=[100], wind_direction=[180], wind_speed=[3],
+    )
+    helper = epw_helper.EPWHelper()
+    monkeypatch.setattr(epw_helper, "by_epw_url", lambda: {record.epw_url: record})
+    monkeypatch.setattr(epw_helper, "load_epw_dataset", lambda _record: dataset)
+
+    helper.read_epw_f(record.epw_url)
+    assert helper.dataframe.empty
+    assert helper.ensure_dataframe().shape == (1, 9)
 
 
 def test_distance_sort_is_vectorized_and_correct():

@@ -13,6 +13,7 @@ import numpy as np
 import streamlit as st
 
 from .helpers.artifacts import artifact_key, display_artifact, get_or_render
+from .helpers.dataset_identity import dataset_identity
 from .helpers.models import ChartArtifact
 from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
 
@@ -50,41 +51,35 @@ def app(app, epw, ui):
     # The following control the format of the windrose
     ########################################################
 
+    ui.time_filter(app["file_title"])
     # This sets the number of azimuthal sectors to plot
-    with st.sidebar.form("windrose_controls"):
-        ui.time_filter(app["file_title"], container=st)
-        numsectors = st.slider(
-            "Number of sectors", 6, 32, 16,
-            help="It determines the number of sectors for which data is plotted",
-        )
-        lower_percentile_limit = st.slider(
-            "Lower Percentile Limit", 0, 50, 10,
-            help="The lower threshold for the bounds of the colormap: limits impact of outliers",
-        )
-        upper_percentile_limit = st.slider(
-            "Upper Percentile Limit", 51, 100, 80,
-            help="The upper threshold for the bounds of the colormap: limits impact of outliers",
-        )
-        PlotTemp_status = st.radio(
-            "PlotTemp", ("Temperature", "Wind Speed"),
-            help="If TRUE then a temperature-dependent rose will be produced; else speed-dependent",
-        )
-        TempInterval = st.slider(
-            "Temperature Interval", 1.0, 5.0, 2.5, 0.5,
-            help="Temperature spans a much broader range than wind speed, this is a way of limiting the number of radial divisions",
-        )
-        st.form_submit_button(
-            "Apply changes",
-            on_click=ui.normalize_time_filter,
-            args=(app["file_title"],),
-        )
+    numsectors = st.sidebar.slider(
+        "Number of sectors", 6, 32, 16,
+        help="It determines the number of sectors for which data is plotted",
+    )
+    lower_percentile_limit = st.sidebar.slider(
+        "Lower Percentile Limit", 0, 50, 10,
+        help="The lower threshold for the bounds of the colormap: limits impact of outliers",
+    )
+    upper_percentile_limit = st.sidebar.slider(
+        "Upper Percentile Limit", 51, 100, 80,
+        help="The upper threshold for the bounds of the colormap: limits impact of outliers",
+    )
+    PlotTemp_status = st.sidebar.radio(
+        "PlotTemp", ("Temperature", "Wind Speed"),
+        help="If TRUE then a temperature-dependent rose will be produced; else speed-dependent",
+    )
+    TempInterval = st.sidebar.slider(
+        "Temperature Interval", 1.0, 5.0, 2.5, 0.5,
+        help="Temperature spans a much broader range than wind speed, this is a way of limiting the number of radial divisions",
+    )
     PlotTemp = PlotTemp_status == "Temperature"
 
     parameters = WindRoseParameters(
         numsectors, lower_percentile_limit, upper_percentile_limit,
         PlotTemp, TempInterval,
     )
-    station_id = getattr(getattr(epw, "dataset", None), "station_id", epw.file_name.get("station_id", epw.file_name["file_url"]))
+    station_id = dataset_identity(epw)
     if getattr(epw, "dataset", None) is not None:
         mask = getattr(epw, "filter_mask", slice(None))
         speed = epw.dataset.wind_speed[mask]
@@ -137,7 +132,10 @@ def render_wind_rose(result: WindRoseResult,
                      parameters: WindRoseParameters) -> ChartArtifact:
     """Render a reusable artifact without Streamlit calls."""
     azimuth = np.radians(np.linspace(0, 360, parameters.sectors + 1))
-    fig, ax = subplots(subplot_kw={"projection": "polar"}, tight_layout=True)
+    # Match the original 700 x 520 CSS aspect ratio when st.image scales by width.
+    fig, ax = subplots(
+        figsize=(7, 5.2), subplot_kw={"projection": "polar"}, tight_layout=True
+    )
     if parameters.plot_temperature:
         radial = np.linspace(result.min_temperature, result.max_temperature + 2,
                              result.max_temperature - result.min_temperature + 1)
@@ -160,5 +158,5 @@ def render_wind_rose(result: WindRoseResult,
                  int(np.percentile(values, parameters.upper_percentile))])
     fig.colorbar(colours, label=label)
     return ChartArtifact(
-        figure_to_bytes(fig, "jpg", dpi=150), "image/jpeg", "Wind Rose.jpg", 700, 520
+        figure_to_bytes(fig, "jpg", dpi=300), "image/jpeg", "Wind Rose.jpg", 700, 520
     )

@@ -8,9 +8,9 @@ def app(app, epw, ui):
 
     There are two stages to the use of the PyClim Web App. 
     
-    First, choose a weather file. Analysis pages show the currently committed station in the sidebar. Select **Change weather station** to open the station picker, then search by text, browse the region / country / state hierarchy, or rank stations by distance from coordinates. A map click only marks a pending station; select **Use station** to commit it, or cancel to leave the current dataset unchanged.
+    First, choose a weather station in the sidebar. **Weather Data Search** lets you rank stations near validated coordinates or browse the dependent region / country / state hierarchy. The searchable **Weather Data File List** always contains every matching station. Selecting a station there, or clicking a red marker on the map, activates it immediately and updates the blue marker and weather dataset. **Reset search** restores the default coordinate search without changing the active station.
 
-    The second stage is to analyse the selected data using the dropdown list of Analysis Tools:
+    The second stage is to analyse the active station using **Analysis Tools:** in the sidebar. You can open an analysis immediately with the default station; selecting a different station is not required.
 
     -  Sunpath and Shading: this creates sunpath diagrams in stereographic projection, plotting time lines either according to solar or clock time; this latter representing the Analemma, calculated using the equation of time. You can also project shading protractors onto the diagram for a wall of specified azimuth.
 

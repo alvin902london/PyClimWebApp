@@ -1,163 +1,110 @@
-##########################################################################################
-# PyClim was developed by Prof. Darren Robinson (University of Sheffield, 2019).         #
-# PyClim produces a range of graphs and statistics to support the analysis of climate    #
-# data, to support architectural / engineering / technology students to develop their    #
-# early-stage bioclimatic design concepts.                                               #
-##########################################################################################
+"""Solar-geometry subplots with deterministic artifact rendering."""
 
-# This module creates 3 sub-plots of daily: declination angle, equation of time, solar dayength.
-# It also creates three hourly plots for a receiving surface: solar altitude, solar azimuth, cai.
+from __future__ import annotations
 
-############################################
-# REVISE TO CREATE 2 SETS OF 2X2 SUBPLOTS, 1 ANNUAL AND 1 DAILY.
-# ANNUAL TO INCLUDE: DEC, DAYLENGTH, EQT AND ... PERHAPS AN EMPTY SLOT or SKY CLEARNESS INDEX DISTRIBUTION.
-# DAILY TO INCLUDE: WALL-SOLAR AZIMUTH, ALTITUDE, CAI AND IGBETA / IDBETA / IBBETA.
-############################################
-
-# imports the basic libraries
 import math
+from dataclasses import dataclass
 
 import numpy as np
 import streamlit as st
 
 from .ClimAnalFunctions import (
-    cai2,
-    daylength2,
-    declin_angle2,
-    solar_altitude2,
-    solar_azimuth2,
-    time_diff2,
-    timeshift,
+    cai2, daylength2, declin_angle2, solar_altitude2, solar_azimuth2,
+    time_diff2, timeshift,
 )
-from .helpers.plotting import subplots
+from .helpers.artifacts import artifact_key, display_artifact, get_or_render
+from .helpers.dataset_identity import dataset_identity
+from .helpers.models import ChartArtifact
+from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
 
-pi = math.pi
+
+@dataclass(frozen=True)
+class SolarGeometryParameters:
+    latitude: float
+    day: int
+    wall_azimuth: int
+    tilt: int
+    longitude: float
+    timezone: float
+    timeshift: float
+
+
+@serialized_matplotlib
+def render_solar_geometry(parameters: SolarGeometryParameters) -> ChartArtifact:
+    """Calculate, mutate, and serialize one complete Matplotlib transaction."""
+    latitude = math.radians(parameters.latitude)
+    wall_azimuth = math.radians(parameters.wall_azimuth)
+    tilt = math.radians(parameters.tilt)
+    days = np.arange(1, 365)
+    declinations = declin_angle2(days)
+    daylength = daylength2(declinations, latitude)
+    time_difference = time_diff2(
+        days, False, parameters.longitude, parameters.timezone, parameters.timeshift,
+    )
+    hours = np.arange(1, 24)
+    chosen_declination = declin_angle2(np.asarray(parameters.day))
+    altitudes = solar_altitude2(parameters.day, hours, latitude, chosen_declination)
+    azimuths = solar_azimuth2(
+        parameters.day, hours, latitude, altitudes, chosen_declination,
+    )
+    incidence = cai2(wall_azimuth, tilt, altitudes, azimuths)
+
+    figure, axes = subplots(3, 2, figsize=(15, 10), tight_layout=True)
+    axes[0, 0].plot(days.tolist(), declinations.tolist(), "b-")
+    axes[0, 0].set_title("Daily declination angles")
+    axes[0, 0].set_xlabel("time, Julian days")
+    axes[0, 0].set_ylabel("declination angle, degrees")
+    axes[0, 1].plot(days.tolist(), time_difference.tolist(), "y-")
+    axes[0, 1].set_title("Daily clock-solar time difference")
+    axes[0, 1].set_xlabel("time, Julian days")
+    axes[0, 1].set_ylabel("time difference, hours")
+    axes[1, 0].plot(days.tolist(), daylength.tolist(), "y-")
+    axes[1, 0].set_title("Daily solar day length")
+    axes[1, 0].set_xlabel("time, Julian days")
+    axes[1, 0].set_ylabel("day length, hours")
+    axes[1, 1].plot(hours.tolist(), np.degrees(altitudes).tolist(), "rx-")
+    axes[1, 1].set_title(f"Hourly solar altitude angles for day {parameters.day}")
+    axes[1, 1].set_xlabel("time, hours")
+    axes[1, 1].set_ylabel("solar altitude angle, degrees")
+    axes[2, 0].plot(hours.tolist(), np.degrees(azimuths).tolist(), "g-")
+    axes[2, 0].set_title(f"Hourly solar azimuth angles for day {parameters.day}")
+    axes[2, 0].set_xlabel("time, hours")
+    axes[2, 0].set_ylabel("solar azimuth angle, degrees")
+    axes[2, 1].plot(hours.tolist(), incidence.tolist(), "mo-")
+    axes[2, 1].set_title(
+        f"Hourly cosine of the angle of incidence for day {parameters.day}"
+    )
+    axes[2, 1].set_xlabel("time, hours")
+    axes[2, 1].set_ylabel("CAI")
+    title = "Solar Geometry Subplots"
+    return ChartArtifact(
+        figure_to_bytes(figure, "jpg", dpi=300), "image/jpeg", f"{title}.jpg",
+        700, 700 / 15 * 10,
+    )
 
 
 def app(app, epw, ui, timeshift=timeshift):
     st.write("# " + app["title"])
-
     with st.sidebar.form(key="SolarGeo_subplots_solartime"):
-        lat = st.number_input(
-            "Latitude",
-            -90.0,
-            90.0,
-            epw.lat,
+        latitude = st.number_input(
+            "Latitude", -90.0, 90.0, epw.lat,
             help="Whilst these charts can be informed by climate data (global coordinates), they can also be generated independently here manually",
         )
-        DayChoice = st.slider("Julian Day Number", 1, 365, 172)
-        wallaz = st.slider(
-            "WallAz", 0, 359, 180,
-            help="This is the orientation of the wall: receiving surface",
-        )
-        tilt = st.slider(
-            "Tilt", 0, 179, 90,
-            help="This is the tilt of the wall: receiving surface (0 is flat facing up, 179 is flat almost facing down)",
-        )
-        st.form_submit_button(label="Apply changes")
-
-    lat = lat * pi / 180
-    wallaz = wallaz * pi / 180
-    tilt = tilt * pi / 180
-    # isotropic = True
-    EqTonly = False  # this is a switch that corrects for longitude difference when finding the sun position
-    # groundref=0.2
-
-    day_list = []
-    dec_list = []
-    hour_list = []
-    solalt_list = []
-    solaz_list = []
-    timediff_list = []
-    cai_list = []
-    # file_list = []
-    # global_list = []
-    # diffuse_list = []
-    # day_global_list = []
-    # day_diffuse_list = []
-    # igbeta_list = []
-    daylength_list = []
-
-    #######################################
-    # THIS CODE WAS USED FOR PRODUCING AN IGBETA CHART
-    #######################################
-
-    # for a separate results window, type the following in the console
-    # matplotlib qt
-
-    ##this popuates global and diffuse lists with the corresponding solar data
-    # for i in range (3,len(file_list)):
-    #    global_list.append(float(file_list[i][5]))
-    #    diffuse_list.append(float(file_list[i][6]))
-
-    # Daily and hourly geometry use the parity-tested NumPy implementations.
-    days = np.arange(1, 365)
-    declinations = declin_angle2(days)
-    day_list = days.tolist()
-    dec_list = declinations.tolist()
-    daylength_list = daylength2(declinations, lat).tolist()
-    timediff_list = time_diff2(days, EqTonly, epw.lng, epw.timezone, timeshift).tolist()
-    hours = np.arange(1, 24)
-    chosen_declination = declin_angle2(np.asarray(DayChoice))
-    altitudes = solar_altitude2(DayChoice, hours, lat, chosen_declination)
-    azimuths = solar_azimuth2(DayChoice, hours, lat, altitudes, chosen_declination)
-    hour_list = hours.tolist()
-    solalt_list = np.degrees(altitudes).tolist()
-    solaz_list = np.degrees(azimuths).tolist()
-    cai_list = cai2(wallaz, tilt, altitudes, azimuths).tolist()
-    #            day_global_list.append(global_list[24*(i-1)+j-1])
-    #            day_diffuse_list.append(diffuse_list[24*(i-1)+j-1])
-    #            igbeta_list.append(igbeta(cai_list[j-1],day_global_list[j-1],day_diffuse_list[j-1],solalt_list[j-1]*pi/180,tilt*pi/180))
-
-    # NEXT UP: SETUP DIFFUSE IRRADIANCE IRRADIANCE FUNCTIONS; CALCULATE INCIDENT GLOBAL
-    # IRRADIANCE ON TILTED SURFACE.
-    # WHEN COMPLETE, CALCULATE AND CREATE GLOBAL IRRADIATION SURFACE PLOT.
-
-    # this plots the daily declination angles, as an OO figure
-    fig, axes = subplots(3, 2, figsize=(15, 10), tight_layout=True)
-
-    axes[0, 0].plot(day_list, dec_list, "b-")
-    axes[0, 0].set_title("Daily declination angles")
-    axes[0, 0].set_xlabel("time, Julian days")
-    axes[0, 0].set_ylabel("declination angle, degrees")
-
-    # this plots the clock-solar time difference for the selected day, as an OO figure
-    axes[0, 1].plot(day_list, timediff_list, "y-")
-    axes[0, 1].set_title("Daily clock-solar time difference")
-    axes[0, 1].set_xlabel("time, Julian days")
-    axes[0, 1].set_ylabel("time difference, hours")
-
-    # this plots the clock-solar time difference for the selected day, as an OO figure
-    axes[1, 0].plot(day_list, daylength_list, "y-")
-    axes[1, 0].set_title("Daily solar day length")
-    axes[1, 0].set_xlabel("time, Julian days")
-    axes[1, 0].set_ylabel("day length, hours")
-
-    # this plots the hourly solar altitude for the selected day, as an OO figure
-    axes[1, 1].plot(hour_list, solalt_list, "rx-")
-    axes[1, 1].set_title("Hourly solar altitude angles for day " + str(DayChoice))
-    axes[1, 1].set_xlabel("time, hours")
-    axes[1, 1].set_ylabel("solar altitude angle, degrees")
-
-    # this plots the hourly solar azimuth for the selected day, as an OO figure
-    axes[2, 0].plot(hour_list, solaz_list, "g-")
-    axes[2, 0].set_title("Hourly solar azimuth angles for day " + str(DayChoice))
-    axes[2, 0].set_xlabel("time, hours")
-    axes[2, 0].set_ylabel("solar azimuth angle, degrees")
-
-    # this plots the hourly solar azimuth for the selected day, as an OO figure
-    axes[2, 1].plot(hour_list, cai_list, "mo-")
-    axes[2, 1].set_title(
-        "Hourly cosine of the angle of incidence for day " + str(DayChoice)
+        st.form_submit_button(label="Apply Change")
+    day = st.sidebar.slider("Julian Day Number", 1, 365, 172)
+    wall_azimuth = st.sidebar.slider(
+        "WallAz", 0, 359, 180,
+        help="This is the orientation of the wall: receiving surface",
     )
-    axes[2, 1].set_xlabel("time, hours")
-    axes[2, 1].set_ylabel("CAI")
-
-    ##this plots the hourly solar irradiance for the selected day, as an OO figure
-    # axes[3,0].plot(hour_list, igbeta_list, 'c.-')
-    # axes[3,0].set_title('Hourly incident global irradiance for day ' + str(DayChoice))
-    # axes[3,0].set_xlabel('time, hours')
-    # axes[3,0].set_ylabel('Ig_beta')
-
-    fig_title = "Solar Geometry Subplots"
-    ui.display_figure(fig, fig_title, "jpg", 700, 700 / 15 * 10)
+    tilt = st.sidebar.slider(
+        "Tilt", 0, 179, 90,
+        help="This is the tilt of the wall: receiving surface (0 is flat facing up, 179 is flat almost facing down)",
+    )
+    parameters = SolarGeometryParameters(
+        latitude, day, wall_azimuth, tilt, epw.lng, epw.timezone, timeshift,
+    )
+    artifact = get_or_render(
+        artifact_key("solar_geometry", dataset_identity(epw), parameters),
+        lambda: render_solar_geometry(parameters),
+    )
+    display_artifact(artifact)

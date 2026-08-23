@@ -26,6 +26,11 @@ def by_station_id() -> dict[str, CatalogRecord]:
     return {record.station_id: record for record in load_catalog()}
 
 
+@lru_cache(maxsize=1)
+def by_epw_url() -> dict[str, CatalogRecord]:
+    return {record.epw_url: record for record in load_catalog()}
+
+
 def sort_by_distance(records: tuple[CatalogRecord, ...], latitude: float,
                      longitude: float) -> tuple[CatalogRecord, ...]:
     """Haversine sort without Pandas row-wise callbacks."""
@@ -42,3 +47,8 @@ def sort_by_distance(records: tuple[CatalogRecord, ...], latitude: float,
 @lru_cache(maxsize=1)
 def compact_map_records() -> tuple[dict[str, str | float], ...]:
     return tuple(record.map_record() for record in load_catalog())
+
+
+@lru_cache(maxsize=1)
+def map_records_by_station_id() -> dict[str, dict[str, str | float]]:
+    return {record["station_id"]: record for record in compact_map_records()}

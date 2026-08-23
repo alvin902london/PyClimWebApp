@@ -19,24 +19,10 @@ def _epw_bytes() -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def _catalog() -> dict:
-    url = (
-        "https://energyplus-weather.s3.amazonaws.com/"
-        "europe_wmo_region_6/GBR/Test_City/Test_City.epw"
-    )
-    return {
-        "features": [
-            {
-                "properties": {"epw": f'<a href="{url}">EPW</a>'},
-                "geometry": {"coordinates": [-1.5, 53.4]},
-            }
-        ]
-    }
-
-
 def test_app(monkeypatch, path: str | None = None, timeout: int | None = None):
-    monkeypatch.setattr(EPWHelper, "_get_db", staticmethod(_catalog))
-    monkeypatch.setattr(EPWHelper, "_download_epw", staticmethod(lambda _url: _epw_bytes()))
+    monkeypatch.setattr(
+        EPWHelper, "read_epw_f", lambda self, _url: self._read(_epw_bytes())
+    )
     path = path or os.getenv("STREAMLIT_APP_PATH", "app.py")
     timeout = int(timeout or os.getenv('STREAMLIT_TEST_TIMEOUT', "60"))
 

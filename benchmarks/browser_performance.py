@@ -60,33 +60,25 @@ async def measure(browser, index: int) -> dict:
     page.on("websocket", websocket)
     started = time.perf_counter()
     await page.goto(URL, wait_until="domcontentloaded")
-    await page.get_by_text("Page:", exact=True).wait_for()
+    await page.get_by_text("Analysis Tools:", exact=True).wait_for()
     await page.get_by_text("THE TEAM:", exact=True).wait_for()
     ready_ms = (time.perf_counter() - started) * 1000
 
     before_navigation = websocket_received
     interaction_started = time.perf_counter()
-    page_control = page.get_by_role("combobox", name="Page:")
+    page_control = page.get_by_role("combobox", name="Analysis Tools:")
     await page_control.click()
     await page.get_by_role("option", name="Weather Analysis").click()
-    await page.get_by_text("Download figure", exact=True).wait_for(timeout=60_000)
+    downloads = page.get_by_text("Download figure JPG", exact=True)
+    await downloads.nth(7).wait_for(timeout=120_000)
     interaction_ms = (time.perf_counter() - interaction_started) * 1000
     navigation_ws_bytes = websocket_received - before_navigation
 
-    before_chart = websocket_received
-    before_media = http_bytes["media"]
-    chart_started = time.perf_counter()
-    old_src = await page.locator('[data-testid="stImage"] img').get_attribute("src")
-    await page.get_by_text("Temperature distribution", exact=True).click()
-    await page.wait_for_function(
-        "oldSrc => document.querySelector('[data-testid=stImage] img')?.src !== oldSrc",
-        arg=old_src,
-        timeout=60_000,
-    )
-    await page.locator('[data-testid="stImage"] img').evaluate("image => image.decode()")
-    chart_rerun_ms = (time.perf_counter() - chart_started) * 1000
-    chart_ws_bytes = websocket_received - before_chart
-    chart_media_bytes = http_bytes["media"] - before_media
+    images = page.locator('[data-testid="stImage"] img')
+    assert await images.count() == 8
+    for image in await images.all():
+        await image.evaluate("element => element.decode()")
+    initial_weather_media_bytes = http_bytes["media"]
 
     rss_after_five = rss_after_final = None
     repeated_media_before = http_bytes["media"]
@@ -96,14 +88,15 @@ async def measure(browser, index: int) -> dict:
             import psutil
             process = psutil.Process(SERVER_PID)
         for rerun in range(RERUNS):
-            target = "Ground temperature" if rerun % 2 == 0 else "Temperature distribution"
-            previous_src = await page.locator('[data-testid="stImage"] img').get_attribute("src")
-            await page.get_by_text(target, exact=True).click()
-            await page.wait_for_function(
-                "oldSrc => document.querySelector('[data-testid=stImage] img')?.src !== oldSrc",
-                arg=previous_src, timeout=60_000,
+            await page_control.click()
+            await page.get_by_role("option", name="About").click()
+            await page.get_by_text("THE TEAM:", exact=True).wait_for()
+            page_control = page.get_by_role("combobox", name="Analysis Tools:")
+            await page_control.click()
+            await page.get_by_role("option", name="Weather Analysis").click()
+            await page.get_by_text("Download figure JPG", exact=True).nth(7).wait_for(
+                timeout=120_000
             )
-            await page.locator('[data-testid="stImage"] img').evaluate("image => image.decode()")
             if process and rerun == 4:
                 rss_after_five = process.memory_info().rss
             if process and rerun == RERUNS - 1:
@@ -111,22 +104,28 @@ async def measure(browser, index: int) -> dict:
     repeated_media_bytes = http_bytes["media"] - repeated_media_before
 
     before_picker = websocket_received
-    await page.get_by_text("Change weather station", exact=True).click()
-    await page.get_by_text("Change weather station", exact=True).last.wait_for()
-    await page.get_by_text("Cancel", exact=True).click()
+    station_control = page.get_by_role("combobox", name="Weather Data File List")
+    previous_station = await station_control.input_value()
+    await station_control.click()
+    await page.get_by_role("option").nth(1).click()
+    await page.wait_for_function(
+        "previous => document.querySelector('[aria-label=\"Weather Data File List\"]')?.value !== previous",
+        previous_station,
+    )
     picker_ws_bytes = websocket_received - before_picker
 
     before_reconnect = websocket_received
     reconnect_started = time.perf_counter()
     await page.reload(wait_until="domcontentloaded")
-    await page.get_by_text("Page:", exact=True).wait_for()
+    await page.get_by_text("Analysis Tools:", exact=True).wait_for()
     reconnect_ms = (time.perf_counter() - reconnect_started) * 1000
     reconnect_ws_bytes = websocket_received - before_reconnect
     await context.close()
     return {
         "session": index, "ready_ms": ready_ms, "interaction_ms": interaction_ms,
-        "chart_rerun_ms": chart_rerun_ms, "chart_websocket_bytes": chart_ws_bytes,
-        "chart_media_bytes": chart_media_bytes, "picker_websocket_bytes": picker_ws_bytes,
+        "weather_websocket_bytes": navigation_ws_bytes,
+        "weather_media_bytes": initial_weather_media_bytes,
+        "picker_websocket_bytes": picker_ws_bytes,
         "repeated_reruns": RERUNS if index == 0 else 0,
         "repeated_media_bytes": repeated_media_bytes,
         "rss_after_five_reruns": rss_after_five,
@@ -155,7 +154,6 @@ async def main() -> None:
         "url": URL, "sessions": results,
         "ready_p95_ms": percentile([item["ready_ms"] for item in results], .95),
         "interaction_p95_ms": percentile([item["interaction_ms"] for item in results], .95),
-        "chart_rerun_p95_ms": percentile([item["chart_rerun_ms"] for item in results], .95),
         "reconnect_p95_ms": percentile([item["reconnect_ms"] for item in results], .95),
         "interaction_median_ms": statistics.median(item["interaction_ms"] for item in results),
     }, indent=2))
