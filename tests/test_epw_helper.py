@@ -103,6 +103,6 @@ def test_map_uses_token_free_carto_basemap(monkeypatch):
     assert rendered["deck_kwargs"]["map_provider"] == "carto"
     assert (
         rendered["deck_kwargs"]["map_style"]
-        == epw_helper.pdk.map_styles.CARTO_DARK
+        == epw_helper.pdk.map_styles.CARTO_LIGHT
     )
     assert rendered["chart_kwargs"]["height"] == 300

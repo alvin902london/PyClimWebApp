@@ -1546,7 +1546,7 @@ class EPWHelper:
         r = pdk.Deck(
             layers=[layer, layer2],
             map_provider="carto",
-            map_style=pdk.map_styles.CARTO_DARK,
+            map_style=pdk.map_styles.CARTO_LIGHT,
             initial_view_state=view_state,
             tooltip={
                 "html": "<b>Title: </b> {title} <br />"
