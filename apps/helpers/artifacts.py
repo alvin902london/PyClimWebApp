@@ -16,7 +16,7 @@ import streamlit as st
 from .models import ChartArtifact
 from .perf import emit, timed
 
-RENDERER_VERSION = "3"
+RENDERER_VERSION = "4"
 _ARTIFACT_LOCKS: WeakValueDictionary[str, Lock] = WeakValueDictionary()
 _ARTIFACT_LOCKS_GUARD = Lock()
 

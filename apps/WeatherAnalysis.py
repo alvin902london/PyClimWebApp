@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import hashlib
 from dataclasses import dataclass
 
 import numpy as np
@@ -75,6 +76,25 @@ def _climate_arrays(epw) -> tuple[np.ndarray, ...]:
         "Dry Bulb Temperature", "Relative Humidity", "Global Horizontal Radiation",
         "Diffuse Horizontal Radiation", "Wind Speed",
     ))
+
+
+def dataset_cache_id(epw) -> str:
+    """Identify the bytes actually analysed, preventing custom/test cache poisoning."""
+    dataset = getattr(epw, "dataset", None)
+    station_id = getattr(dataset, "station_id", None)
+    if station_id:
+        return station_id
+    # Catalog datasets take the constant-time path above. This fallback is
+    # intentionally value-based because custom DataFrames can be mutated; an
+    # object-identity memo could then return a stale artifact key.
+    digest = hashlib.sha256()
+    digest.update(repr((epw.lat, epw.lng, epw.timezone)).encode())
+    for values in _climate_arrays(epw):
+        contiguous = np.ascontiguousarray(values)
+        digest.update(contiguous.dtype.str.encode())
+        digest.update(",".join(map(str, contiguous.shape)).encode())
+        digest.update(contiguous.tobytes())
+    return "custom:" + digest.hexdigest()[:20]
 
 
 def calculate(epw, parameters: WeatherParameters, *, solar_timeshift=timeshift) -> WeatherResult:
@@ -248,7 +268,5 @@ def app(app, epw, ui, timeshift=timeshift):
     st.write(f"Total annual heating degree-days: {result.total_hdd:1.0f}")
     st.write(f"Total annual cooling degree-days: {result.total_cdd:1.0f}")
     chart = st.pills("Chart", CHARTS, default=CHARTS[0], key="weather_analysis_chart")
-    station_id = getattr(getattr(epw, "dataset", None), "station_id",
-                         epw.file_name.get("station_id", "unknown"))
-    key = artifact_key("weather-analysis", station_id, (parameters, chart))
+    key = artifact_key("weather-analysis", dataset_cache_id(epw), (parameters, chart))
     display_artifact(get_or_render(key, lambda: render(result, parameters, chart)))

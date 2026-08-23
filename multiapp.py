@@ -89,8 +89,6 @@ class MultiApp:
             if (app['file_title'] == 'windrose') or (app['file_title'] == 'psychros'):
                 epw.df_filter(app['file_title'])
 
-            st.sidebar.write("---")
-
             # Run the selected feature script
             app['function'](app_info, epw, ui)
 

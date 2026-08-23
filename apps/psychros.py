@@ -20,6 +20,11 @@ from .ClimAnalFunctions import (g, g2, g_dry_wet, g_dry_wet2, tsat,
                                 twetrh2)
 from .helpers.plotting import subplots
 
+MONTHLY_COLOURS = (
+    "firebrick", "salmon", "darkorange", "orange", "gold", "yellow",
+    "yellowgreen", "green", "olive", "cyan", "skyblue", "blue",
+)
+
 
 def app(app, epw, ui):
     st.write("# " + app["title"])
@@ -44,7 +49,7 @@ def app(app, epw, ui):
         )
         colour = st.color_picker(
             "Colour Picker", value="#0C791A",
-            help="By default when applying filters, all data should be plotted in the same colour",
+            help="Sets the colour of the evaporative-cooling chart below.",
         )
         LLdbt = st.number_input(
             "LLdbt",
@@ -158,20 +163,6 @@ def app(app, epw, ui):
         ax.scatter(temp_list, climate_g, c="red", alpha=0.5, s=5)
     else:
         cumhour = 0
-        Colour_list = [
-            "firebrick",
-            "salmon",
-            "darkorange",
-            "orange",
-            "gold",
-            "yellow",
-            "yellowgreen",
-            "green",
-            "olive",
-            "cyan",
-            "skyblue",
-            "blue",
-        ]
         Month_list = [
             "Jan",
             "Feb",
@@ -197,7 +188,7 @@ def app(app, epw, ui):
             ax.scatter(
                 Monthly_t,
                 Monthly_g,
-                c=colour if filter_applied else Colour_list[11 - month],
+                c=colour if filter_applied else MONTHLY_COLOURS[11 - month],
                 label="" if filter_applied else (Month_list[month - 1]),
                 s=6,
                 alpha=0.9,
@@ -278,7 +269,7 @@ def app(app, epw, ui):
         )
         shifted_temp_list, shifted_g_list = shifted_temp.tolist(), shifted_g.tolist()
 
-        ax.scatter(shifted_temp_list, shifted_g_list, c="red", alpha=0.5, s=5)
+        ax.scatter(shifted_temp_list, shifted_g_list, c=colour, alpha=0.5, s=5)
         ax.axis(ymin=-0, ymax=0.03)
         ax.axis(xmin=-10, xmax=60)
         ax.set_xlabel("Dry bulb temperature, $^o$C")

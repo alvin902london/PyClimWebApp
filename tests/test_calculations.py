@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -19,9 +20,13 @@ from apps.ClimAnalFunctions import (
     g2,
     twetrh,
     twetrh2,
+    Tground,
 )
 from apps.SolarIrradiation_Aniso import _calculate_annual_irradiation
 from apps.WindRose import WindRoseParameters, calculate_wind_rose
+from apps.WeatherAnalysis import WeatherParameters, calculate, dataset_cache_id, MONTH_DAYS
+from apps.helpers.epw_helper import EPWHelper
+from tests.test_streamlit_sessions import _annual_epw_bytes
 
 
 def test_scalar_and_vector_solar_functions_match():
@@ -105,3 +110,47 @@ def test_vector_wind_rose_bins_match_expected_counts():
     assert result.speed_counts[3, 4] == 1
     assert result.speed_counts[3, 7] == 1
     assert not result.speed_counts.flags.writeable
+
+
+def test_ground_temperature_matches_legacy_month_depth_loops():
+    epw = object.__new__(EPWHelper)
+    epw._read(_annual_epw_bytes())
+    parameters = WeatherParameters(15.5, 18.0, 1.21, 1960, 840)
+    result = calculate(epw, parameters)
+    temperature = epw.dataframe["Dry Bulb Temperature"].to_numpy()
+    daily_mean = temperature.reshape(365, 24).mean(axis=1)
+    annual_mean = float(np.mean(temperature))
+    amplitude = 0.5 * (float(np.max(daily_mean)) - float(np.min(daily_mean)))
+    minimum_day = daily_mean.tolist().index(min(daily_mean)) + 1
+    month_midpoints = np.cumsum(MONTH_DAYS) - MONTH_DAYS / 2
+    expected = np.array([
+        [Tground(annual_mean, amplitude, day, minimum_day, depth,
+                 parameters.conductivity, parameters.density, parameters.specific_heat)
+         for depth in range(21)]
+        for day in month_midpoints
+    ])
+    np.testing.assert_allclose(result.ground_temperature, expected, atol=1e-12)
+
+
+def test_custom_weather_cache_identity_depends_on_analysed_values():
+    first = object.__new__(EPWHelper)
+    second = object.__new__(EPWHelper)
+    first._read(_annual_epw_bytes())
+    second._read(_annual_epw_bytes())
+    second.dataframe.loc[0, "Dry Bulb Temperature"] += 1
+    assert dataset_cache_id(first) != dataset_cache_id(second)
+
+
+def test_empty_dataset_station_id_falls_back_to_content_hash():
+    epw = object.__new__(EPWHelper)
+    epw._read(_annual_epw_bytes())
+    frame = epw.dataframe
+    epw.dataset = SimpleNamespace(
+        station_id=None,
+        dry_bulb_temperature=frame["Dry Bulb Temperature"].to_numpy(copy=False),
+        relative_humidity=frame["Relative Humidity"].to_numpy(copy=False),
+        global_horizontal_radiation=frame["Global Horizontal Radiation"].to_numpy(copy=False),
+        diffuse_horizontal_radiation=frame["Diffuse Horizontal Radiation"].to_numpy(copy=False),
+        wind_speed=frame["Wind Speed"].to_numpy(copy=False),
+    )
+    assert dataset_cache_id(epw).startswith("custom:")
