@@ -12,6 +12,7 @@
 
 # imports the basic libraries
 import math
+from dataclasses import dataclass
 
 import numpy as np
 import streamlit as st
@@ -20,9 +21,20 @@ from .ClimAnalFunctions import (cai2, declin_angle2, groundref, igbeta2,
                                 solar_altitude2, solar_azimuth2, time_diff2,
                                 timeshift)
 from .helpers.capacity import AnalysisCapacityError, heavy_analysis_slot
-from .helpers.plotting import serialized_matplotlib, subplots
+from .helpers.artifacts import artifact_key, display_artifact, get_or_render
+from .helpers.models import ChartArtifact
+from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
+from .helpers.perf import timed
 
 pi = math.pi
+
+
+@dataclass(frozen=True)
+class AnnualIrradiationParameters:
+    timeshift: float
+    isotropic: bool
+    diffuse_only: bool
+    ground_reflectance: float
 
 ##########################################################################################
 # THIS SURFACE PLOT CALCULATION WOULD PROBABLY BE 'MUCH' QUICKER USING A GLOBAL RADIANCE
@@ -35,25 +47,21 @@ pi = math.pi
 def app(app, epw, ui, timeshift=timeshift, groundref=groundref):
     st.write("# " + app["title"])
 
-    DiffuseOnly = st.sidebar.checkbox(
-        "DiffuseOnly",
-        value=False,
-        help="If TRUE then only diffuse irradiation is calculated; otherwise direct is also included",
-    )
-    isotropic = st.sidebar.checkbox(
-        "isotropic",
-        value=False,
-        help="If TRUE then simpler calculations are used for an isotropic sky",
-    )
-    groundref = st.sidebar.number_input("groundref", 0.0, 1.0, groundref, 0.5)
-    timeshift = st.sidebar.slider(
-        "Timeshift",
-        -0.5,
-        0.5,
-        timeshift,
-        0.5,
-        help="This is to handle timing conventions relating to climate data collection",
-    )
+    with st.sidebar.form("annual_irradiation_controls"):
+        DiffuseOnly = st.checkbox(
+            "DiffuseOnly", value=False,
+            help="If TRUE then only diffuse irradiation is calculated; otherwise direct is also included",
+        )
+        isotropic = st.checkbox(
+            "isotropic", value=False,
+            help="If TRUE then simpler calculations are used for an isotropic sky",
+        )
+        groundref = st.number_input("groundref", 0.0, 1.0, groundref, 0.5)
+        timeshift = st.slider(
+            "Timeshift", -0.5, 0.5, timeshift, 0.5,
+            help="This is to handle timing conventions relating to climate data collection",
+        )
+        st.form_submit_button("Apply changes")
 
     try:
         annualirrad_list = calculate_annual_irradiation(
@@ -71,7 +79,13 @@ def app(app, epw, ui, timeshift=timeshift, groundref=groundref):
         st.warning(str(exc))
         return
 
-    render_annual_irradiation(annualirrad_list, isotropic, ui)
+    parameters = AnnualIrradiationParameters(timeshift, isotropic, DiffuseOnly, groundref)
+    station_id = getattr(getattr(epw, "dataset", None), "station_id", epw.file_name.get("station_id", epw.file_name["file_url"]))
+    artifact = get_or_render(
+        artifact_key("annual_irradiation", station_id, parameters),
+        lambda: render_annual_irradiation(annualirrad_list, isotropic),
+    )
+    display_artifact(artifact)
 
 
 @st.cache_data(ttl=60 * 60, max_entries=128, show_spinner=False)
@@ -88,17 +102,10 @@ def calculate_annual_irradiation(
 ):
     """Calculate the annual irradiation grid without touching Matplotlib."""
 
-    with heavy_analysis_slot():
+    with heavy_analysis_slot(), timed("calculation", analysis="annual_irradiation"):
         return _calculate_annual_irradiation(
-            global_list,
-            diffuse_list,
-            latitude,
-            longitude,
-            timezone,
-            timeshift,
-            isotropic,
-            diffuse_only,
-            ground_reflectance,
+            global_list, diffuse_list, latitude, longitude, timezone, timeshift,
+            isotropic, diffuse_only, ground_reflectance,
         )
 
 
@@ -153,7 +160,7 @@ def _calculate_annual_irradiation(
 
 
 @serialized_matplotlib
-def render_annual_irradiation(annualirrad_list, isotropic, ui):
+def render_annual_irradiation(annualirrad_list, isotropic):
     """Render a precomputed irradiation grid inside the Matplotlib lock."""
 
     xlist = np.linspace(0, 350, 36)
@@ -171,5 +178,10 @@ def render_annual_irradiation(annualirrad_list, isotropic, ui):
     ax.set_title(fig_title)
     ax.set_xlabel("Collector azimuth, deg")
     ax.set_ylabel("Collector tilt, deg")
-    graph, href = ui.base64_to_link_and_graph(fig, fig_title, "jpg", 800, 400)
-    st.write(graph, href, unsafe_allow_html=True)
+    return ChartArtifact(
+        image_bytes=figure_to_bytes(fig, "jpg", dpi=150),
+        mime_type="image/jpeg",
+        filename=fig_title + ".jpg",
+        display_width=800,
+        display_height=400,
+    )

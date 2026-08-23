@@ -56,6 +56,63 @@ def g(dbt, rh):
     return g
 
 
+def pss2(t):
+    """Vector saturated vapour pressure equivalent to :func:`pss`."""
+    values = np.asarray(t, dtype=float)
+    kelvin = values + np.where(values >= 0, 273.16, 273.15)
+    positive = 30.59051 - 8.2 * np.log10(kelvin) + 0.0024804 * kelvin - 3142.31 / kelvin
+    negative = 9.5380997 - 2663.91 / kelvin
+    return np.power(10.0, np.where(values >= 0, positive, negative))
+
+
+def fs2(dbt):
+    values = np.asarray(dbt, dtype=float)
+    return np.select(
+        [values < 11, values < 26, values <= 60],
+        [-7.3e-06 * (values + 273.15) + 1.00444,
+         1.32e-05 * (values + 273.15) + 1.004205,
+         4.05e-05 * (values + 273.15) + 1.003497],
+        default=np.nan,
+    )
+
+
+def g2(dbt, relative_humidity):
+    """Vector moisture content; the legacy bisection converges to this expression."""
+    saturation = pss2(dbt)
+    saturated_content = 0.62197 * fs2(dbt) * saturation / (101.325 - fs2(dbt) * saturation)
+    return np.asarray(relative_humidity, dtype=float) * saturated_content / 100.0
+
+
+def pvap2(tdry, twet, screen: bool):
+    dry, wet = np.broadcast_arrays(np.asarray(tdry, dtype=float), np.asarray(twet, dtype=float))
+    # Preserve the effective branching of the historical scalar implementation.
+    correction = np.where((wet < 0) & (not screen), 5.94, 6.66)
+    return pss2(wet) - 101.325 * correction * 1e-4 * (dry - wet)
+
+
+def g_dry_wet2(dbt, twet):
+    pressure = 10 * pvap2(dbt, twet, False)
+    interaction = fs2(dbt)
+    return 0.62197 * interaction * pressure / (1013.25 - interaction * pressure)
+
+
+def twetrh2(tdry, relative_humidity, screen: bool):
+    """Run all wet-bulb bisections together with the legacy 0.25 C tolerance."""
+    dry, target = np.broadcast_arrays(
+        np.asarray(tdry, dtype=float), np.asarray(relative_humidity, dtype=float)
+    )
+    saturation = pss2(dry)
+    wet = dry.copy()
+    step = 64.0
+    while step > 0.25:
+        previous = wet.copy()
+        candidate = wet - step
+        candidate_rh = 100 * pvap2(dry, candidate, screen) / saturation
+        wet = np.where(candidate_rh < target, previous, candidate)
+        step /= 2
+    return wet
+
+
 # def H(dbt,rh):
 ##Calculates the enthalpy of air
 #    mc=g(dbt,rh)

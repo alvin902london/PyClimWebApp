@@ -10,6 +10,8 @@ ExecStart=/opt/pyclim/venv/bin/python /opt/pyclim/venv/bin/streamlit run /opt/py
 Restart=on-failure
 RestartSec=10
 Environment="PATH=/opt/pyclim/venv/bin:$PATH"
+Environment="PYCLIM_CACHE_DIR=/var/cache/pyclim"
+CacheDirectory=pyclim
 
 [Install]
 WantedBy=multi-user.target

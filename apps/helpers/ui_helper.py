@@ -1,7 +1,8 @@
-import base64
-
 import streamlit as st
 
+from .artifacts import display_artifact
+from .models import ChartArtifact
+from .perf import timed
 from .plotting import figure_to_bytes
 
 # from io import BytesIO
@@ -14,43 +15,21 @@ class UIHelper:
     def __init__(self):
         self._days_in_a_month()
 
-    #
-    # The following methods
-    # (
-    # _save_plt_fig,
-    # generate_fig_dl_link
-    # )
-    # are used for generating figure download links
-    #
-
-    # def _save_plt_fig(self, fig, filename, format):
-    #     tmpfile = BytesIO()
-    #     fig.savefig(tmpfile, format=format, dpi=300)
-    #     encoded = base64.b64encode(tmpfile.getvalue()).decode('utf-8')
-    #     href = '<a href=\'data:image/{};base64,{}\' download=\'{}\'>{}</a>'.format(format, encoded, filename+"."+format, format.upper())
-    #     return href
-
-    # def generate_fig_dl_link(self, fig, filename):
-    #     formats = ['jpg', 'png', 'svg', 'pdf']
-    #     links = []
-    #     for format in formats:
-    #         links.append(self._save_plt_fig(fig, filename, format))
-    #     links_str = ' '.join(links)
-    #     hrefs = '<center>Download figures '+links_str+'</center><br>'
-    #     return hrefs
-
-    def _fig_to_base64(self, figure, format):
-        return base64.b64encode(figure_to_bytes(figure, format, dpi=300))
-
-    def base64_to_link_and_graph(self, figure, filename, format, width, height):
-        decoded = self._fig_to_base64(figure, format).decode("utf-8")
-        graph = '<img width={} height={} src="data:image/{};base64,{}">'.format(
-            width, height, format, decoded
-        )
-        href = "<center>Download figure <a href='data:image/{};base64,{}' download='{}'>{}</a></center><br>".format(
-            format, decoded, filename + "." + format, format.upper()
-        )
-        return graph, href
+    def display_figure(self, figure, filename, format, width, height):
+        with timed("chart_render", filename=filename):
+            image_bytes = figure_to_bytes(figure, format, dpi=150)
+        safe_filename = "".join(
+            character if character.isalnum() or character in "-_. " else "_"
+            for character in filename
+        ).strip()
+        display_artifact(ChartArtifact(
+            image_bytes=image_bytes,
+            mime_type="image/jpeg" if format in {"jpg", "jpeg"} else f"image/{format}",
+            filename=f"{safe_filename}.{format}",
+            display_width=width,
+            display_height=height,
+        ))
+        return None
 
     # def format_selector(self):
     #     options = ['jpg', 'png', 'svg', 'pdf']
@@ -113,8 +92,19 @@ class UIHelper:
             ):
                 st.session_state[day] = 1
 
+    def normalize_time_filter(self, feature):
+        """Clamp submitted days to their selected month without widget callbacks."""
+        for boundary in ("start", "end"):
+            month_key = f"{feature}_{boundary}_month"
+            day_key = f"{feature}_{boundary}_day"
+            month = st.session_state.get(month_key)
+            if month and day_key in st.session_state:
+                maximum = len(self.days[month["value"] - 1])
+                st.session_state[day_key] = min(st.session_state[day_key], maximum)
+
     # This is the main method to display the time filter dropdowns.
-    def time_filter(self, feature):
+    def time_filter(self, feature, container=None):
+        container = container or st.sidebar
         self._session_keys_init(feature)
         months = [
             {"title": "January", "value": 1},
@@ -149,9 +139,11 @@ class UIHelper:
             else 11
         )
 
-        # Set the day range according to the month selected
-        start_days = self.days[start_month_index]
-        end_days = self.days[end_month_index]
+        # Forms intentionally do not rerun as fields are edited. Fixed day choices
+        # avoid forbidden widget callbacks; the submit callback clamps dates such
+        # as 31 February before the filtering rerun starts.
+        start_days = list(range(1, 32))
+        end_days = list(range(1, 32))
 
         # Set the dropdowns to display the previously selected day if applicable
         start_day_index = (
@@ -160,7 +152,7 @@ class UIHelper:
         end_day_index = (
             st.session_state[end_day] - 1
             if end_day in st.session_state
-            else end_days.index(max(end_days))
+            else 30
         )
 
         # Set the dropdowns to display the previously selected hour if applicable
@@ -172,7 +164,7 @@ class UIHelper:
         )
 
         # Dropdowns
-        col1, col2 = st.sidebar.columns(2)
+        col1, col2 = container.columns(2)
         col2.selectbox(
             "Start Month",
             months,
@@ -180,8 +172,6 @@ class UIHelper:
             key=start_month,
             index=start_month_index,
             help="This filter controls the range of data points that are plotted",
-            on_change=self._check_day,
-            args=["start"],
         )
         col2.selectbox(
             "End Month",
@@ -190,8 +180,6 @@ class UIHelper:
             key=end_month,
             index=end_month_index,
             help="This filter controls the range of data points that are plotted",
-            on_change=self._check_day,
-            args=["end"],
         )
         col1.selectbox(
             "Start Day",
@@ -239,7 +227,7 @@ class UIHelper:
         if (end_month_index > start_month_index) | (
             (end_month_index == start_month_index) & (end_day_index >= start_day_index)
         ):
-            st.write(
+            container.write(
                 "Showing:",
                 show_hour,
                 str(start_day_index + 1),
@@ -249,7 +237,7 @@ class UIHelper:
                 months[end_month_index]["title"],
             )
         else:
-            st.write(
+            container.write(
                 "Showing:",
                 show_hour,
                 "1",

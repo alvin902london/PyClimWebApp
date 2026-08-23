@@ -1,18 +1,28 @@
 import csv
+import hashlib
 import io
 import json
 import math
 import operator
+import os
 import re
+import zipfile
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
+import numpy as np
+
+from .artifacts import cache_directory
+from .catalog import load_catalog, sort_by_distance
+from .models import CatalogRecord, EPWDataset
+from .perf import timed
 
 
 EPW_MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024
+EPW_MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 EPW_DOWNLOAD_TIMEOUT_SECONDS = 30
 EPW_ALLOWED_HOSTS = frozenset(
     {
@@ -33,21 +43,21 @@ def _validate_remote_url(url: str) -> None:
         raise EPWError("Weather data must come from an approved HTTPS source.")
 
 
-def _download_limited(url: str) -> bytes:
+def _download_limited(url: str, max_bytes: int = EPW_MAX_DOWNLOAD_BYTES) -> bytes:
     _validate_remote_url(url)
     request = Request(url, headers={"User-Agent": "PyClimWebApp/1.0"})
     try:
         with urlopen(request, timeout=EPW_DOWNLOAD_TIMEOUT_SECONDS) as response:
             _validate_remote_url(response.geturl())
             content_length = response.headers.get("Content-Length")
-            if content_length and int(content_length) > EPW_MAX_DOWNLOAD_BYTES:
+            if content_length and int(content_length) > max_bytes:
                 raise EPWError("Weather data file exceeds the 10 MB limit.")
 
             chunks = []
             downloaded = 0
             while chunk := response.read(64 * 1024):
                 downloaded += len(chunk)
-                if downloaded > EPW_MAX_DOWNLOAD_BYTES:
+                if downloaded > max_bytes:
                     raise EPWError("Weather data file exceeds the 10 MB limit.")
                 chunks.append(chunk)
             return b"".join(chunks)
@@ -55,6 +65,74 @@ def _download_limited(url: str) -> bytes:
         raise
     except (OSError, ValueError) as exc:
         raise EPWError("Unable to download the selected weather data.") from exc
+
+
+def _extract_epw_zip(data: bytes, expected_epw_name: str) -> bytes:
+    """Extract exactly the catalog EPW member while rejecting zip bombs and traversal."""
+    if len(data) > EPW_MAX_DOWNLOAD_BYTES:
+        raise EPWError("Weather ZIP exceeds the 10 MB compressed size limit.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            candidates = []
+            for member in archive.infolist():
+                normalized = member.filename.replace("\\", "/")
+                if normalized.startswith("/") or ".." in normalized.split("/"):
+                    raise EPWError("Weather ZIP contains an unsafe member path.")
+                if member.file_size > EPW_MAX_UNCOMPRESSED_BYTES:
+                    raise EPWError("Weather EPW exceeds the 20 MB extracted size limit.")
+                if normalized.rsplit("/", 1)[-1] == expected_epw_name:
+                    candidates.append(member)
+            if len(candidates) != 1:
+                raise EPWError("Weather ZIP does not contain the expected EPW file.")
+            member = candidates[0]
+            if member.compress_size and member.file_size / member.compress_size > 100:
+                raise EPWError("Weather ZIP has an unsafe compression ratio.")
+            extracted = archive.read(member)
+            if len(extracted) != member.file_size:
+                raise EPWError("Weather ZIP member size does not match its metadata.")
+            return extracted
+    except EPWError:
+        raise
+    except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+        raise EPWError("Weather ZIP is invalid.") from exc
+
+
+def _disk_cache():
+    try:
+        from diskcache import Cache
+    except ImportError:
+        return None
+    size_mb = max(16, int(os.getenv("PYCLIM_DISK_CACHE_MB", "512")))
+    return Cache(str(cache_directory()), size_limit=size_mb * 1024 * 1024)
+
+
+def _cached_download(url: str) -> bytes:
+    key = "download:" + hashlib.sha256(url.encode()).hexdigest()
+    cache = _disk_cache()
+    if cache is not None:
+        cached = cache.get(key)
+        if isinstance(cached, bytes):
+            return cached
+        # diskcache transactions prevent duplicate transfers across sessions/processes.
+        with cache.transact():
+            cached = cache.get(key)
+            if not isinstance(cached, bytes):
+                with timed("dataset_download", url=url):
+                    cached = _download_limited(url)
+                cache.set(key, cached, expire=7 * 24 * 60 * 60)
+            return cached
+    with timed("dataset_download", url=url):
+        return _download_limited(url)
+
+
+def download_catalog_record(record: CatalogRecord) -> bytes:
+    if record.zip_url:
+        try:
+            zipped = _cached_download(record.zip_url)
+        except EPWError:
+            return _cached_download(record.epw_url)
+        return _extract_epw_zip(zipped, record.epw_url.rsplit("/", 1)[-1])
+    return _cached_download(record.epw_url)
 
 # import datetime
 # import tracemalloc
@@ -884,7 +962,17 @@ class EPWHelper:
 
     # This is the method (along with its subequent assisting methods) to read the epw file
     def read_epw_f(self, url):
-        self._read(self._download_epw(url))
+        record = next((item for item in load_catalog() if item.epw_url == url), None)
+        if record is None:
+            self._read(self._download_epw(url))
+            return
+        dataset = load_epw_dataset(record)
+        self.dataset = dataset
+        self.headers = dict(dataset.metadata)
+        self.lat, self.lng, self.timezone = (
+            dataset.latitude, dataset.longitude, dataset.timezone
+        )
+        self.dataframe = dataset_to_dataframe(dataset)
 
     @staticmethod
     @st.cache_data(ttl=24 * 60 * 60, max_entries=64, show_spinner=False)
@@ -1044,22 +1132,16 @@ class EPWHelper:
     @staticmethod
     @st.cache_data(ttl=24 * 60 * 60, max_entries=1, show_spinner=False)
     def _get_db() -> dict:
-        """
-        Download and parse EnergyPlus JSON data.
-        """
-        # Connect to EnergyPlus
-        data = json.loads(
-            _download_limited(
-                "https://github.com/NREL/EnergyPlus/raw/develop/weather/master.geojson"
-            ).decode("utf8")
-        )
-        # script_dir = os.path.dirname(__file__) #<-- absolute dir the script is in
-        # rel_path = "master.geojson"
-        # abs_file_path = os.path.join(script_dir, rel_path)
-        # with open(abs_file_path) as fp:
-        #     data = json.loads(fp)
-
-        return data
+        """Compatibility GeoJSON view backed entirely by the bundled snapshot."""
+        return {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {
+                "title": record.title,
+                "epw": f"<a href={record.epw_url}>Download Weather File</a>",
+                "all": f"<a href={record.zip_url}>Download All</a>" if record.zip_url else "",
+            }, "geometry": {"type": "Point", "coordinates": [
+                record.longitude, record.latitude]}}
+            for record in load_catalog()
+        ]}
 
     # These methods (_calculate_d, _sort_list_by_distance) sort locations by euclidean distance
     def _calculate_distance(self, df_latlng, lat_or_lng, default_val):
@@ -1069,34 +1151,20 @@ class EPWHelper:
             else default_val
         )
         d1 = math.radians(user_latlng)
-        d2 = df_latlng.astype(float).apply(math.radians)
+        d2 = np.radians(df_latlng.astype(float))
         d3 = d2 - d1
         return d3, d2, d1
 
     def _sort_list_by_distance(self, df):
-        dlat, lat2, lat1 = self._calculate_distance(
-            df["lat"], "user_lat", self.default_lat
-        )
-        dlon, lon2, lon1 = self._calculate_distance(
-            df["lon"], "user_lng", self.default_lon
-        )
-
-        a = ((dlat / 2).apply(math.sin) ** 2) + math.cos(lat1) * (
-            lat2.apply(math.cos)
-        ) * (dlon / 2).apply(math.sin) ** 2
-
-        temp_df = pd.DataFrame()
-        temp_df["a_sq"] = a.apply(math.sqrt)
-        temp_df["one_minus_a_sq"] = (1 - a).apply(math.sqrt)
-        temp_df["c"] = 2 * temp_df.apply(
-            lambda x: math.atan2(x["a_sq"], x["one_minus_a_sq"]), axis=1
-        )
-
-        R = 6373.0
-        df["distance"] = R * temp_df["c"]
-        df = df.sort_values("distance")
-
-        return df
+        latitude = float(st.session_state.get("user_lat", self.default_lat))
+        longitude = float(st.session_state.get("user_lng", self.default_lon))
+        lat2 = np.radians(df["lat"].to_numpy(dtype=float))
+        lon2 = np.radians(df["lon"].to_numpy(dtype=float))
+        lat1, lon1 = np.radians(latitude), np.radians(longitude)
+        a = np.sin((lat2 - lat1) / 2) ** 2 + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2
+        result = df.copy()
+        result["distance"] = 6373.0 * 2 * np.arctan2(np.sqrt(a), np.sqrt(1 - a))
+        return result.sort_values("distance")
 
     def _is_sort_by_distance(self):
         if "filter_option" in st.session_state:
@@ -1109,37 +1177,9 @@ class EPWHelper:
     # This method converts the data object to a dataframe with columns like coordinates and epw file names;
     # it also sorts the dataframe according to the preferred order
     def _get_weather_data_file_list(self):
-        data = self._get_db()
-        weather_data_file_list = []
-        for location in data["features"]:
-            match = re.search(r'href=[\'"]?([^\'" >]+)', location["properties"]["epw"])
-            if match:
-                url = match.group(1)
-                # if (url not in self.epw_files_in_question) and ('SWEC' not in url): #Remove SWEC files
-                if url not in self.df_in_question:
-                    url_str = url.split("/")
-                    if len(url_str) == 7:
-                        url_str = url_str[0:5] + [None] + url_str[5:7]
-                    url_str += [url]
-                    url_str += location["geometry"]["coordinates"]
-                    weather_data_file_list.append(url_str)
-
-        weather_data_file_list = pd.DataFrame(weather_data_file_list)
-        weather_data_file_list = weather_data_file_list.drop([0, 1, 2, 7], axis=1)
-        weather_data_file_list = weather_data_file_list.rename(
-            columns={
-                3: "region",
-                4: "country",
-                5: "state",
-                6: "title",
-                8: "file_url",
-                9: "lon",
-                10: "lat",
-            }
-        )
-        weather_data_file_list["title"] = weather_data_file_list["title"].apply(
-            lambda x: " ".join(re.split(r"_|\.", str(x)))
-        )
+        weather_data_file_list = catalog_dataframe().loc[
+            lambda frame: ~frame["file_url"].isin(self.df_in_question)
+        ].copy()
 
         weather_data_file_list = (
             self._sort_list_by_distance(weather_data_file_list)
@@ -1278,7 +1318,7 @@ class EPWHelper:
                     )
 
         self.weather_data_dropdown = self.weather_data_file_list[
-            ["region", "country", "state", "title", "file_url", "lon", "lat"]
+            ["station_id", "region", "country", "state", "title", "file_url", "zip_url", "lon", "lat"]
         ].to_dict("records")
 
         def _filter_check(filter_word):
@@ -1509,12 +1549,14 @@ class EPWHelper:
         if not selected_stations:
             return
 
+        selected_id = selected_stations[0].get("station_id")
         selected_url = selected_stations[0].get("file_url")
         selected_weather_data = next(
             (
                 weather_data
                 for weather_data in self.weather_data_dropdown
-                if weather_data["file_url"] == selected_url
+                if (selected_id and weather_data.get("station_id") == selected_id)
+                or (selected_url and weather_data["file_url"] == selected_url)
             ),
             None,
         )
@@ -1522,7 +1564,12 @@ class EPWHelper:
             st.session_state["weather_data_file"] = selected_weather_data
 
     def map_viewer(self):
-        weather_data = pd.DataFrame(self.weather_data_dropdown)
+        # Do not expose remote URLs and filtering metadata in the browser payload.
+        weather_data = pd.DataFrame([{
+            "station_id": item.get("station_id"),
+            "title": item["title"],
+            "lon": item.get("lon"), "lat": item.get("lat")
+        } for item in self.weather_data_dropdown])
         layer = pdk.Layer(
             "ScatterplotLayer",
             weather_data,
@@ -1540,7 +1587,11 @@ class EPWHelper:
             get_line_color=[0, 0, 0],
         )
 
-        selected = pd.DataFrame(self.file_name, index=[0])
+        selected = pd.DataFrame({
+            "station_id": [self.file_name.get("station_id")],
+            "title": [self.file_name["title"]], "lon": [self.file_name.get("lon")],
+            "lat": [self.file_name.get("lat")],
+        })
         layer2 = pdk.Layer(
             "ScatterplotLayer",
             selected,
@@ -1577,11 +1628,67 @@ class EPWHelper:
                 "<b>Longitude: </b> {lon} <br /> "
             },
         )
+        # PyDeck pretty-prints large inline datasets. Streamlit consumes this method,
+        # so compacting the same specification removes whitespace without losing
+        # tooltip text or coordinates.
+        pretty_json = r.to_json
+        r.to_json = lambda: json.dumps(json.loads(pretty_json()), separators=(",", ":"))
 
-        st.sidebar.pydeck_chart(
-            r,
-            height=300,
-            key="weather_map",
-            on_select=self._select_weather_data_from_map,
-            selection_mode="single-object",
+        with timed("map_serialization", station_count=len(weather_data)):
+            st.sidebar.pydeck_chart(
+                r,
+                height=300,
+                key="weather_map",
+                on_select=self._select_weather_data_from_map,
+                selection_mode="single-object",
+            )
+
+
+def dataset_to_dataframe(dataset: EPWDataset) -> pd.DataFrame:
+    """Compatibility view for analyses while they migrate to NumPy datasets."""
+    return pd.DataFrame({
+        "Month": dataset.month,
+        "Day": dataset.day,
+        "Hour": dataset.hour,
+        "Dry Bulb Temperature": dataset.dry_bulb_temperature,
+        "Relative Humidity": dataset.relative_humidity,
+        "Global Horizontal Radiation": dataset.global_horizontal_radiation,
+        "Diffuse Horizontal Radiation": dataset.diffuse_horizontal_radiation,
+        "Wind Direction": dataset.wind_direction,
+        "Wind Speed": dataset.wind_speed,
+    }, copy=False)
+
+
+@st.cache_data(ttl=24 * 60 * 60, max_entries=1, show_spinner=False)
+def catalog_dataframe() -> pd.DataFrame:
+    """Build the server-side catalog table once, never once per widget rerun."""
+    return pd.DataFrame([{
+        "station_id": record.station_id, "region": record.region,
+        "country": record.country, "state": record.state, "title": record.title,
+        "file_url": record.epw_url, "zip_url": record.zip_url,
+        "lon": record.longitude, "lat": record.latitude,
+    } for record in load_catalog()])
+
+
+@st.cache_data(ttl=24 * 60 * 60, max_entries=16, show_spinner=False)
+def load_epw_dataset(record: CatalogRecord) -> EPWDataset:
+    """Download and parse one immutable station dataset lazily."""
+    raw = download_catalog_record(record)
+    with timed("dataset_parse", station_id=record.station_id):
+        parser = object.__new__(EPWHelper)
+        parser._read(raw)
+        frame = parser.dataframe
+        metadata = {key: tuple(value) for key, value in parser.headers.items()}
+        return EPWDataset(
+            station_id=record.station_id, metadata=metadata,
+            latitude=parser.lat, longitude=parser.lng, timezone=parser.timezone,
+            month=frame["Month"].to_numpy(copy=True),
+            day=frame["Day"].to_numpy(copy=True),
+            hour=frame["Hour"].to_numpy(copy=True),
+            dry_bulb_temperature=frame["Dry Bulb Temperature"].to_numpy(copy=True),
+            relative_humidity=frame["Relative Humidity"].to_numpy(copy=True),
+            global_horizontal_radiation=frame["Global Horizontal Radiation"].to_numpy(copy=True),
+            diffuse_horizontal_radiation=frame["Diffuse Horizontal Radiation"].to_numpy(copy=True),
+            wind_direction=frame["Wind Direction"].to_numpy(copy=True),
+            wind_speed=frame["Wind Speed"].to_numpy(copy=True),
         )

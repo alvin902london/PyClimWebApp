@@ -16,14 +16,13 @@ import math
 import numpy as np
 import streamlit as st
 
-from .ClimAnalFunctions import (LumEff, Tground, declin_angle, solar_altitude,
-                                sunrise_time, time_diff, timeshift)
-from .helpers.plotting import serialized_matplotlib, subplots
+from .ClimAnalFunctions import (LumEff2, Tground, declin_angle2, solar_altitude2,
+                                sunrise_time2, time_diff2, timeshift)
+from .helpers.plotting import subplots
 
 pi = math.pi
 
 
-@serialized_matplotlib
 def app(app, epw, ui, timeshift=timeshift):
     st.write("# " + app["title"])
 
@@ -54,24 +53,15 @@ def app(app, epw, ui, timeshift=timeshift):
     MonthlyHDD_list = []
     MonthlyCDD_list = []
 
-    HDDbase = st.sidebar.slider(
-        "Heating Degree-day Base Temperature",
-        10.0,
-        18.0,
-        15.5,
-        0.5,
-        help="Temperature below which heating is needed",
-    )
-    CDDbase = st.sidebar.slider(
-        "Cooling Degree-day Base Temperature",
-        14.0,
-        22.0,
-        18.0,
-        0.5,
-        help="Temperature above which cooling is needed",
-    )
-
-    with st.sidebar.form(key="sunWeatherAnalysispath"):
+    with st.sidebar.form(key="weather_analysis_controls"):
+        HDDbase = st.slider(
+            "Heating Degree-day Base Temperature", 10.0, 18.0, 15.5, 0.5,
+            help="Temperature below which heating is needed",
+        )
+        CDDbase = st.slider(
+            "Cooling Degree-day Base Temperature", 14.0, 22.0, 18.0, 0.5,
+            help="Temperature above which cooling is needed",
+        )
         # Tground parameters
         Conductivity = st.number_input(
             "Soil Conductivity (W/(m.K))",
@@ -106,101 +96,61 @@ def app(app, epw, ui, timeshift=timeshift):
 
     lat = epw.lat * pi / 180
 
-    temp_list = epw.dataframe["Dry Bulb Temperature"].values.tolist()
-    rh_list = epw.dataframe["Relative Humidity"].values.tolist()
-    global_list = epw.dataframe["Global Horizontal Radiation"].values.tolist()
-    diffuse_list = epw.dataframe["Diffuse Horizontal Radiation"].values.tolist()
-    winspeed_list = epw.dataframe["Wind Speed"].values.tolist()
+    temp = epw.dataframe["Dry Bulb Temperature"].to_numpy(dtype=float)
+    rh_values = epw.dataframe["Relative Humidity"].to_numpy(dtype=float)
+    global_values = epw.dataframe["Global Horizontal Radiation"].to_numpy(dtype=float)
+    diffuse_values = epw.dataframe["Diffuse Horizontal Radiation"].to_numpy(dtype=float)
+    wind_values = epw.dataframe["Wind Speed"].to_numpy(dtype=float)
+    temp_list, rh_list = temp.tolist(), rh_values.tolist()
+    global_list, diffuse_list, winspeed_list = (
+        global_values.tolist(), diffuse_values.tolist(), wind_values.tolist()
+    )
     # windir_list = epw.dataframe['Wind Direction'].values.tolist()
 
     daynum_list = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-    AnnualIgh = sum(global_list) / 1000
-    DiffuseFraction = sum(diffuse_list) / sum(global_list)
+    AnnualIgh = float(np.sum(global_values) / 1000)
+    DiffuseFraction = float(np.sum(diffuse_values) / np.sum(global_values))
+    annualmeantemp = float(np.mean(temp))
+    WindKineticEnergy = float(np.sum(0.5 * Rho * wind_values**3 / 1000))
 
-    cumday = 0
-    annualmeantemp = 0
-    # meandaytemp=0
-    MonthlyHDD_list = [0 for i in range(0, 12)]
-    MonthlyCDD_list = [0 for i in range(0, 12)]
+    hourly_temperature = temp.reshape(365, 24)
+    daily_mean = hourly_temperature.mean(axis=1)
+    daily_range = np.ptp(hourly_temperature, axis=1)
+    days = np.arange(1, 366)
+    declinations = declin_angle2(days)
+    time_offsets = time_diff2(days, True, epw.lng, epw.timezone, timeshift)
+    sunset, sunrise = sunrise_time2(declinations, lat, days)
+    SStime_list = np.minimum(24, sunset + time_offsets).tolist()
+    SRtime_list = np.maximum(1, sunrise + time_offsets).tolist()
+    day_list, dec_list = days.tolist(), declinations.tolist()
+    dailymeantemp_list = daily_mean.tolist()
 
-    # temp_matrix2 = []
-    # winspeed_matrix2 = []
-    prev = 0
-    for i in range(1, 13):
-        limit = 24 * daynum_list[i - 1] + prev
-        temp_matrix.append(temp_list[prev:limit])
-        winspeed_matrix.append(winspeed_list[prev:limit])
-        rh_matrix.append(rh_list[prev:limit])
-        prev = limit
+    boundaries = np.cumsum([0] + daynum_list)
+    hour_boundaries = boundaries * 24
+    temp_matrix = [temp[hour_boundaries[i]:hour_boundaries[i + 1]].tolist() for i in range(12)]
+    winspeed_matrix = [wind_values[hour_boundaries[i]:hour_boundaries[i + 1]].tolist() for i in range(12)]
+    rh_matrix = [rh_values[hour_boundaries[i]:hour_boundaries[i + 1]].tolist() for i in range(12)]
+    Diurnal_matrix = [daily_range[boundaries[i]:boundaries[i + 1]].tolist() for i in range(12)]
 
-    for i in range(1, 13):
-        # temp_matrix.append([])
-        # winspeed_matrix.append([])
-        Diurnal_matrix.append([])
-        # rh_matrix.append([])
-        for j in range(1, daynum_list[i - 1] + 1):
-            cumday = cumday + 1
-            daymeantemp = 0
-            day_list.append(cumday)
-            dec_list.append(declin_angle(cumday))
-            SStime, SRtime = sunrise_time(dec_list[cumday - 1], lat, cumday)
-            dT = time_diff(cumday, True, epw.lng, epw.timezone, timeshift)
-            SStime_list.append(min(24, SStime + dT))
-            SRtime_list.append(max(1, SRtime + dT))
-            for k in range(1, 25):
-                # temp_matrix[i-1].append(temp_list[24*(cumday-1)+k-1])
-                # winspeed_matrix[i-1].append(winspeed_list[24*(cumday-1)+k-1])
-                # rh_matrix[i-1].append(rh_list[24*(cumday-1)+k-1])
-                WindKineticEnergy = (
-                    WindKineticEnergy
-                    + 0.5 * Rho * winspeed_list[24 * (cumday - 1) + k - 1] ** 3 / 1000
-                )
-                # Accrue monthly degree days
-                # annual mean temp for ground temperature model
-                annualmeantemp = annualmeantemp + temp_list[
-                    24 * (cumday - 1) + k - 1
-                ] / len(temp_list)
-                daymeantemp = daymeantemp + temp_list[24 * (cumday - 1) + k - 1] / 24
-                daytempprofile.append(temp_list[24 * (cumday - 1) + k - 1])
-                # This populates an hour list of iluminance, for an iluminance availability plot
-                ibn = 0
-                illuminance = 0
-                solalt = solar_altitude(cumday, k + dT, lat, dec_list[cumday - 1])
-                if solalt > 0 and global_list[24 * (cumday - 1) + k - 1] > 0:
-                    ibn = (
-                        global_list[24 * (cumday - 1) + k - 1]
-                        - diffuse_list[24 * (cumday - 1) + k - 1]
-                    ) / math.sin(solalt)
-                    if globaleff and diffuse_list[24 * (cumday - 1) + k - 1] > 0:
-                        illuminance = global_list[24 * (cumday - 1) + k - 1] * LumEff(
-                            globaleff,
-                            cumday,
-                            solalt,
-                            diffuse_list[24 * (cumday - 1) + k - 1],
-                            ibn,
-                        )
-                    elif not globaleff and diffuse_list[24 * (cumday - 1) + k - 1] > 0:
-                        illuminance = diffuse_list[24 * (cumday - 1) + k - 1] * LumEff(
-                            globaleff,
-                            cumday,
-                            solalt,
-                            diffuse_list[24 * (cumday - 1) + k - 1],
-                            ibn,
-                        )
-                illuminance_list.append(illuminance * 10**-3)
-            if daymeantemp > CDDbase:
-                MonthlyCDD_list[i - 1] = MonthlyCDD_list[i - 1] + (
-                    daymeantemp - CDDbase
-                )
-                TotalCDD = TotalCDD + (daymeantemp - CDDbase)
-            if daymeantemp < HDDbase:
-                MonthlyHDD_list[i - 1] = MonthlyHDD_list[i - 1] + (
-                    HDDbase - daymeantemp
-                )
-                TotalHDD = TotalHDD + (HDDbase - daymeantemp)
-            dailymeantemp_list.append(daymeantemp)
-            Diurnal_matrix[i - 1].append(max(daytempprofile) - min(daytempprofile))
-            daytempprofile.clear()
+    heating = np.maximum(HDDbase - daily_mean, 0)
+    cooling = np.maximum(daily_mean - CDDbase, 0)
+    MonthlyHDD_list = [float(np.sum(heating[boundaries[i]:boundaries[i + 1]])) for i in range(12)]
+    MonthlyCDD_list = [float(np.sum(cooling[boundaries[i]:boundaries[i + 1]])) for i in range(12)]
+    TotalHDD, TotalCDD = float(np.sum(heating)), float(np.sum(cooling))
+
+    repeated_days = np.repeat(days, 24)
+    repeated_declinations = np.repeat(declinations, 24)
+    clock_hours = np.tile(np.arange(1, 25), 365) + np.repeat(time_offsets, 24)
+    solar_altitudes = solar_altitude2(repeated_days, clock_hours, lat, repeated_declinations)
+    valid = (solar_altitudes > 0) & (global_values > 0) & (diffuse_values > 0)
+    illuminance = np.zeros(8760)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ibn = np.zeros(8760)
+        ibn[valid] = (global_values[valid] - diffuse_values[valid]) / np.sin(solar_altitudes[valid])
+        efficacy = LumEff2(False, repeated_days[valid], solar_altitudes[valid],
+                           diffuse_values[valid], ibn[valid])
+    illuminance[valid] = diffuse_values[valid] * efficacy
+    illuminance_list = (illuminance * 1e-3).tolist()
 
     # This part calculates ground temperature profiles.
     maxmeandaytemp = max(dailymeantemp_list)
@@ -242,6 +192,15 @@ def app(app, epw, ui, timeshift=timeshift):
     )
     st.write("Total annual heating degree-days: {0:1.0f}".format(TotalHDD))
     st.write("Total annual cooling degree-days: {0:1.0f}".format(TotalCDD))
+
+    selected_chart = st.pills(
+        "Chart",
+        ["Ground temperature", "Temperature distribution", "Wind distribution",
+         "Illuminance availability", "Monthly degree days", "Violin plots",
+         "Solar availability", "Daylight availability"],
+        default="Ground temperature",
+        key="weather_analysis_chart",
+    )
 
     Colour_list = [
         "firebrick",
@@ -286,8 +245,8 @@ def app(app, epw, ui, timeshift=timeshift):
     ax_ground.axis(ymin=20.0, ymax=0.0)
     ax_ground.legend(Month_list)
 
-    graph, href = ui.base64_to_link_and_graph(fig_ground, fig_title, "jpg", 700, 350)
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Ground temperature":
+        ui.display_figure(fig_ground, fig_title, "jpg", 700, 350)
 
     # this plots histograms:
     fig_temp_hist, ax_temp_hist = subplots(1, 1, figsize=(12, 6), tight_layout=True)
@@ -325,8 +284,8 @@ def app(app, epw, ui, timeshift=timeshift):
     ax_temp_hist.set_ylabel("counts [grey]")
     ax_temp_hist2.set_ylabel("cumulative counts [red / blue]")
 
-    graph, href = ui.base64_to_link_and_graph(fig_temp_hist, fig_title, "jpg", 700, 350)
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Temperature distribution":
+        ui.display_figure(fig_temp_hist, fig_title, "jpg", 700, 350)
 
     fig_wind_hist, ax_wind_hist = subplots(1, 1, figsize=(12, 6), tight_layout=True)
     # plots a standard frequency distribution
@@ -353,8 +312,8 @@ def app(app, epw, ui, timeshift=timeshift):
     ax_wind_hist.set_ylabel("counts [grey]")
     ax_wind_hist2.set_ylabel("cumulative counts [red]")
 
-    graph, href = ui.base64_to_link_and_graph(fig_wind_hist, fig_title, "jpg", 700, 350)
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Wind distribution":
+        ui.display_figure(fig_wind_hist, fig_title, "jpg", 700, 350)
 
     # plots a decrementing illuminance histogram
     fig_illuminance, ax_illuminance = subplots(
@@ -375,10 +334,8 @@ def app(app, epw, ui, timeshift=timeshift):
     ax_illuminance.set_xlabel("illuminance bins, klux")
     ax_illuminance.set_ylabel("cumulative counts")
 
-    graph, href = ui.base64_to_link_and_graph(
-        fig_illuminance, fig_title, "jpg", 700, 350
-    )
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Illuminance availability":
+        ui.display_figure(fig_illuminance, fig_title, "jpg", 700, 350)
     # plots a degree-day histograms
 
     fig_monthly_degree, ax_monthly_degree = subplots(
@@ -394,10 +351,8 @@ def app(app, epw, ui, timeshift=timeshift):
     ax_monthly_degree.set_ylabel("Monthly degree days")
     ax_monthly_degree.legend((y1[0], y2[0]), ("Heating", "Cooling"), loc="best")
 
-    graph, href = ui.base64_to_link_and_graph(
-        fig_monthly_degree, fig_title, "jpg", 700, 350
-    )
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Monthly degree days":
+        ui.display_figure(fig_monthly_degree, fig_title, "jpg", 700, 350)
 
     # this plots violin plots:
     fig_violin, axes = subplots(2, 2, figsize=(12, 6), tight_layout=True)
@@ -480,8 +435,8 @@ def app(app, epw, ui, timeshift=timeshift):
 
     fig_title = "Violin Plots"
 
-    graph, href = ui.base64_to_link_and_graph(fig_violin, fig_title, "jpg", 700, 350)
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Violin plots":
+        ui.display_figure(fig_violin, fig_title, "jpg", 700, 350)
 
     # This creates a 2D solar availability surface plot
     # NOTE: the chart is asymmetric because of the hour-centred convention.
@@ -507,8 +462,8 @@ def app(app, epw, ui, timeshift=timeshift):
     ax_solar.plot(day_list, SRtime_list, c="red")
     ax_solar.plot(day_list, SStime_list, c="red")
 
-    graph, href = ui.base64_to_link_and_graph(fig_solar, fig_title, "jpg", 800, 400)
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Solar availability":
+        ui.display_figure(fig_solar, fig_title, "jpg", 800, 400)
 
     # This creates a 2D daylight availability surface plot
     # NOTE: the chart is asymmetric because of the hour-centred convention.
@@ -538,5 +493,5 @@ def app(app, epw, ui, timeshift=timeshift):
     ax_daylight.plot(day_list, SRtime_list, c="red")
     ax_daylight.plot(day_list, SStime_list, c="red")
 
-    graph, href = ui.base64_to_link_and_graph(fig_daylight, fig_title, "jpg", 800, 400)
-    st.write(graph, href, unsafe_allow_html=True)
+    if selected_chart == "Daylight availability":
+        ui.display_figure(fig_daylight, fig_title, "jpg", 800, 400)

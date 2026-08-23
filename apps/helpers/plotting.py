@@ -36,9 +36,10 @@ def subplots(
 ):
     """Create an Agg-backed figure without pyplot's global registry."""
 
-    figure = Figure(figsize=figsize, tight_layout=tight_layout)
-    FigureCanvasAgg(figure)
-    axes = figure.subplots(nrows=nrows, ncols=ncols, subplot_kw=subplot_kw)
+    with _MATPLOTLIB_LOCK:
+        figure = Figure(figsize=figsize, tight_layout=tight_layout)
+        FigureCanvasAgg(figure)
+        axes = figure.subplots(nrows=nrows, ncols=ncols, subplot_kw=subplot_kw)
     return figure, axes
 
 
@@ -48,9 +49,10 @@ def render_lock() -> RLock:
     return _MATPLOTLIB_LOCK
 
 
-def figure_to_bytes(figure: Figure, image_format: str = "jpg", dpi: int = 300) -> bytes:
+def figure_to_bytes(figure: Figure, image_format: str = "jpg", dpi: int = 150) -> bytes:
     """Serialize a figure while participating in the shared render transaction."""
 
     with _MATPLOTLIB_LOCK, BytesIO() as buffer:
-        figure.savefig(buffer, format=image_format, dpi=dpi)
+        options = {"quality": 85, "optimize": True, "progressive": True} if image_format in {"jpg", "jpeg"} else {"optimize": True}
+        figure.savefig(buffer, format=image_format, dpi=dpi, pil_kwargs=options)
         return buffer.getvalue()

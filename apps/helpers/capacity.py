@@ -21,7 +21,7 @@ _HEAVY_ANALYSIS_SLOTS = BoundedSemaphore(_configured_slots())
 
 
 @contextmanager
-def heavy_analysis_slot(timeout: float = 30.0):
+def heavy_analysis_slot(timeout: float = 1.0):
     acquired = _HEAVY_ANALYSIS_SLOTS.acquire(timeout=timeout)
     if not acquired:
         raise AnalysisCapacityError(

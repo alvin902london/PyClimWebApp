@@ -15,8 +15,13 @@ from apps.ClimAnalFunctions import (
     solar_altitude2,
     time_diff,
     time_diff2,
+    g,
+    g2,
+    twetrh,
+    twetrh2,
 )
 from apps.SolarIrradiation_Aniso import _calculate_annual_irradiation
+from apps.WindRose import WindRoseParameters, calculate_wind_rose
 
 
 def test_scalar_and_vector_solar_functions_match():
@@ -60,6 +65,15 @@ def test_numpy_error_policy_is_not_mutated():
     assert np.geterr() == previous
 
 
+def test_vector_psychrometrics_match_legacy_tolerances():
+    temperatures = np.array([-8.0, 5.0, 20.0, 35.0])
+    humidity = np.array([30.0, 50.0, 70.0, 90.0])
+    expected_g = np.array([g(t, rh) for t, rh in zip(temperatures, humidity)])
+    np.testing.assert_allclose(g2(temperatures, humidity), expected_g, atol=1e-5)
+    expected_wet = np.array([twetrh(t, rh, False) for t, rh in zip(temperatures, humidity)])
+    np.testing.assert_allclose(twetrh2(temperatures, humidity, False), expected_wet)
+
+
 def test_annual_irradiation_result_is_stable_and_read_only():
     radiation = np.zeros(8760)
     result = _calculate_annual_irradiation(
@@ -76,3 +90,18 @@ def test_annual_irradiation_result_is_stable_and_read_only():
     assert result.shape == (360,)
     assert not result.flags.writeable
     np.testing.assert_array_equal(result, np.zeros(360))
+
+
+def test_vector_wind_rose_bins_match_expected_counts():
+    result = calculate_wind_rose(
+        np.array([0.0, 1.9, 3.2, 3.8]),
+        np.array([0.0, 89.0, 180.0, 359.0]),
+        np.array([-2.1, 5.9, 5.1, 10.0]),
+        WindRoseParameters(sectors=8),
+    )
+    # Calm north is intentionally suppressed by the legacy chart semantics.
+    assert result.speed_counts.sum() == 3
+    assert result.speed_counts[1, 1] == 1
+    assert result.speed_counts[3, 4] == 1
+    assert result.speed_counts[3, 7] == 1
+    assert not result.speed_counts.flags.writeable
