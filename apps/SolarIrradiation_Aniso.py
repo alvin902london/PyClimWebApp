@@ -12,16 +12,36 @@
 
 # imports the basic libraries
 import math
+from dataclasses import dataclass
 
-import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
-from .ClimAnalFunctions import (cai2, declin_angle2, groundref, igbeta2,
-                                solar_altitude2, solar_azimuth2, time_diff2,
-                                timeshift)
+from .ClimAnalFunctions import (
+    cai2,
+    declin_angle2,
+    groundref,
+    igbeta2,
+    solar_altitude2,
+    solar_azimuth2,
+    time_diff2,
+    timeshift,
+)
+from .helpers.artifacts import artifact_key, display_artifact, get_or_render
+from .helpers.capacity import AnalysisCapacityError, heavy_analysis_slot
+from .helpers.models import ChartArtifact
+from .helpers.perf import timed
+from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
 
 pi = math.pi
+
+
+@dataclass(frozen=True)
+class AnnualIrradiationParameters:
+    timeshift: float
+    isotropic: bool
+    diffuse_only: bool
+    ground_reflectance: float
 
 ##########################################################################################
 # THIS SURFACE PLOT CALCULATION WOULD PROBABLY BE 'MUCH' QUICKER USING A GLOBAL RADIANCE
@@ -34,37 +54,83 @@ pi = math.pi
 def app(app, epw, ui, timeshift=timeshift, groundref=groundref):
     st.write("# " + app["title"])
 
-    DiffuseOnly = st.sidebar.checkbox(
-        "DiffuseOnly",
-        value=False,
-        help="If TRUE then only diffuse irradiation is calculated; otherwise direct is also included",
-    )
-    isotropic = st.sidebar.checkbox(
-        "isotropic",
-        value=False,
-        help="If TRUE then simpler calculations are used for an isotropic sky",
-    )
-    groundref = st.sidebar.number_input("groundref", 0.0, 1.0, groundref, 0.5)
-    timeshift = st.sidebar.slider(
-        "Timeshift",
-        -0.5,
-        0.5,
-        timeshift,
-        0.5,
-        help="This is to handle timing conventions relating to climate data collection",
-    )
+    with st.sidebar.form("annual_irradiation_controls"):
+        DiffuseOnly = st.checkbox(
+            "DiffuseOnly", value=False,
+            help="If TRUE then only diffuse irradiation is calculated; otherwise direct is also included",
+        )
+        isotropic = st.checkbox(
+            "isotropic", value=False,
+            help="If TRUE then simpler calculations are used for an isotropic sky",
+        )
+        groundref = st.number_input("groundref", 0.0, 1.0, groundref, 0.5)
+        timeshift = st.slider(
+            "Timeshift", -0.5, 0.5, timeshift, 0.5,
+            help="This is to handle timing conventions relating to climate data collection",
+        )
+        st.form_submit_button("Apply changes")
 
-    # This is to access the headers from the epw file
-    lat = epw.lat * pi / 180
+    try:
+        annualirrad_list = calculate_annual_irradiation(
+            epw.dataframe["Global Horizontal Radiation"].to_numpy(),
+            epw.dataframe["Diffuse Horizontal Radiation"].to_numpy(),
+            epw.lat,
+            epw.lng,
+            epw.timezone,
+            timeshift,
+            isotropic,
+            DiffuseOnly,
+            groundref,
+        )
+    except AnalysisCapacityError as exc:
+        st.warning(str(exc))
+        return
 
-    # this popuates global and diffuse lists with the corresponding solar data
-    global_list = epw.dataframe["Global Horizontal Radiation"].to_numpy()
-    diffuse_list = epw.dataframe["Diffuse Horizontal Radiation"].to_numpy()
+    parameters = AnnualIrradiationParameters(timeshift, isotropic, DiffuseOnly, groundref)
+    station_id = getattr(getattr(epw, "dataset", None), "station_id", epw.file_name.get("station_id", epw.file_name["file_url"]))
+    artifact = get_or_render(
+        artifact_key("annual_irradiation", station_id, parameters),
+        lambda: render_annual_irradiation(annualirrad_list, isotropic),
+    )
+    display_artifact(artifact)
 
-    # This is where the daily and hourly solar quantities are calculated
+
+@st.cache_data(ttl=60 * 60, max_entries=128, show_spinner=False)
+def calculate_annual_irradiation(
+    global_list,
+    diffuse_list,
+    latitude,
+    longitude,
+    timezone,
+    timeshift,
+    isotropic,
+    diffuse_only,
+    ground_reflectance,
+):
+    """Calculate the annual irradiation grid without touching Matplotlib."""
+
+    with heavy_analysis_slot(), timed("calculation", analysis="annual_irradiation"):
+        return _calculate_annual_irradiation(
+            global_list, diffuse_list, latitude, longitude, timezone, timeshift,
+            isotropic, diffuse_only, ground_reflectance,
+        )
+
+
+def _calculate_annual_irradiation(
+    global_list,
+    diffuse_list,
+    latitude,
+    longitude,
+    timezone,
+    timeshift,
+    isotropic,
+    diffuse_only,
+    ground_reflectance,
+):
+    lat = latitude * pi / 180
     day_list = np.array(range(1, 366))
     dec_list = declin_angle2(day_list)
-    timediff_list = time_diff2(day_list, False, epw.lng, epw.timezone, timeshift)
+    timediff_list = time_diff2(day_list, False, longitude, timezone, timeshift)
     day_list_repeat = np.repeat(day_list, 24)
     dec_list_repeat = np.repeat(dec_list, 24)
     hours = np.tile(np.array(range(1, 25)), 365)
@@ -78,7 +144,7 @@ def app(app, epw, ui, timeshift=timeshift, groundref=groundref):
     tilt = 0
     wallaz = 0
     counter = 1
-    annualirrad_list = np.array([])
+    annualirrad_list = np.empty(360)
     for i in range(360):
         cai_list = cai2(wallaz * pi / 180, tilt * pi / 180, solalt_list, solaz_list)
         igbeta_list = igbeta2(
@@ -89,96 +155,40 @@ def app(app, epw, ui, timeshift=timeshift, groundref=groundref):
             solalt_list,
             tilt * pi / 180,
             isotropic,
-            DiffuseOnly,
-            groundref,
+            diffuse_only,
+            ground_reflectance,
         )
-        annualirrad_list = np.append(annualirrad_list, np.sum(igbeta_list))
+        annualirrad_list[i] = np.sum(igbeta_list)
         tilt = tilt + 10 if ((counter % 36) == 0) else tilt
         wallaz = wallaz + 10 if wallaz < 350 else 0
         counter += 1
+    annualirrad_list.setflags(write=False)
+    return annualirrad_list
 
-    # FirstSweep = True
-    # day_list = []
-    # dec_list = []
-    # timediff_list = []
-    # cumhour=0
-    # globalirradbeta=0
-    # hour_list = []
-    # solalt_list = []
-    # solaz_list = []
-    # cai_list = []
-    # file_list = []
-    # global_list = []
-    # diffuse_list = []
-    # day_global_list = []
-    # day_diffuse_list = []
-    # igbeta_list = []
-    # annualirrad_list = []
 
-    # This is where the daily and hourly solar quantities are calculated
-    # for tilt in range(0,95,10):
-    #     for wallaz in range(0,360,10):
-    # for i in range(1,366):
-    # if FirstSweep: #no need to re-calculate sun-positions
-    #     day_list.append(i)
-    #     dec_list.append(declin_angle(i))
-    #     timediff_list.append(time_diff(i,False,epw.longitude,epw.timezone,timeshift))
-    # This populates a list of daily SR, SS times, for the solar availability plots
-    # for j in range(1,25):
-    #     cumhour=cumhour+1
-    # if FirstSweep: #no need to re-calculate sun-positions
-    #     solalt_list.append(solar_altitude(i,j+timediff_list[i-1],lat, dec_list[i-1]))
-    #     solaz_list.append(solar_azimuth(i,j+timediff_list[i-1],lat,solalt_list[cumhour-1], dec_list[i-1]))
-    # cai_list.append(cai(wallaz*pi/180,tilt*pi/180,solalt_list[cumhour-1],solaz_list[cumhour-1]))
-    # igbeta_list.append(igbeta(i, cai_list[cumhour-1],global_list[cumhour-1],diffuse_list[cumhour-1],solalt_list[cumhour-1],tilt*pi/180, isotropic, DiffuseOnly, groundref))
-    # globalirradbeta = globalirradbeta + igbeta_list[cumhour-1]
+@serialized_matplotlib
+def render_annual_irradiation(annualirrad_list, isotropic):
+    """Render a precomputed irradiation grid inside the Matplotlib lock."""
 
-    # annualirrad_list.append(globalirradbeta)
-
-    # FirstSweep = False
-    # globalirradbeta=0
-    # cumhour=0
-    # cai_list.clear()
-    # igbeta_list.clear()
-
-    if isotropic:
-        # This creates a 2D irradiation surface plot
-        xlist = np.linspace(0, 350, 36)
-        ylist = np.linspace(
-            0, 90, 10
-        )  # Note: theer need to be 19 subdivisions (here and for Z) for 5o bins of altitude
-        X, Y = np.meshgrid(xlist, ylist)
-        fig, ax = plt.subplots(1, 1, figsize=(16, 8), tight_layout=True)
-        # this part converts the list into an array and reshapes it, to match the x,y dimensions
-        Z = np.array(annualirrad_list) * 10**-6
-        Z = Z.reshape(10, 36)
-        cp = ax.contourf(
-            X, Y, Z, 16, cmap="plasma", alpha=1.0
-        )  # NB: 16 sets number of division; alpha sets opacity; 'magma', 'jet' and 'viridis' are also good cmaps
-        fig.colorbar(cp, label="Solar irradiation, MWh/m\u00b2")  # Adds a colorbar
-        fig_title = "Annual Solar Irradiation Surface Plot: Isotropic Sky"
-        ax.set_title(fig_title)
-        ax.set_xlabel("Collector azimuth, deg")
-        ax.set_ylabel("Collector tilt, deg")
-    else:
-        # This creates a 2D irradiation surface plot
-        xlist = np.linspace(0, 350, 36)
-        ylist = np.linspace(
-            0, 90, 10
-        )  # Note: theer need to be 19 subdivisions (here and for Z) for 5o bins of altitude
-        X, Y = np.meshgrid(xlist, ylist)
-        fig, ax = plt.subplots(1, 1, figsize=(16, 8), tight_layout=True)
-        # this part converts the list into an array and reshapes it, to match the x,y dimensions
-        Zprime = np.array(annualirrad_list) * 10**-6
-        Zprime = Zprime.reshape(10, 36)
-        cp = ax.contourf(
-            X, Y, Zprime, 16, cmap="plasma", alpha=1.0
-        )  # NB: 16 sets number of division; alpha sets opacity; 'magma', 'jet' and 'viridis' are also good cmaps
-        fig.colorbar(cp, label="Solar irradiation, MWh/m\u00b2")  # Adds a colorbar
-        fig_title = "Annual Solar Irradiation Surface Plot"
-        ax.set_title(fig_title)
-        ax.set_xlabel("Collector azimuth, deg")
-        ax.set_ylabel("Collector tilt, deg")
-
-    graph, href = ui.base64_to_link_and_graph(fig, fig_title, "jpg", 800, 400)
-    st.write(graph, href, unsafe_allow_html=True)
+    xlist = np.linspace(0, 350, 36)
+    ylist = np.linspace(0, 90, 10)
+    x_grid, y_grid = np.meshgrid(xlist, ylist)
+    values = np.asarray(annualirrad_list).reshape(10, 36) * 10**-6
+    fig, ax = subplots(1, 1, figsize=(16, 8), tight_layout=True)
+    contours = ax.contourf(x_grid, y_grid, values, 16, cmap="plasma", alpha=1.0)
+    fig.colorbar(contours, label="Solar irradiation, MWh/m\u00b2")
+    fig_title = (
+        "Annual Solar Irradiation Surface Plot: Isotropic Sky"
+        if isotropic
+        else "Annual Solar Irradiation Surface Plot"
+    )
+    ax.set_title(fig_title)
+    ax.set_xlabel("Collector azimuth, deg")
+    ax.set_ylabel("Collector tilt, deg")
+    return ChartArtifact(
+        image_bytes=figure_to_bytes(fig, "jpg", dpi=150),
+        mime_type="image/jpeg",
+        filename=fig_title + ".jpg",
+        display_width=800,
+        display_height=400,
+    )

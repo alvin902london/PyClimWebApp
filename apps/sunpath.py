@@ -11,11 +11,16 @@
 # imports the basic libraries
 import math
 
-import matplotlib.pyplot as plt
 import streamlit as st
 
-from .ClimAnalFunctions import (declin_angle, solar_altitude, solar_azimuth,
-                                sunrise_time, time_diff)
+from .ClimAnalFunctions import (
+    declin_angle,
+    solar_altitude,
+    solar_azimuth,
+    sunrise_time,
+    time_diff,
+)
+from .helpers.plotting import subplots
 
 pi = math.pi
 
@@ -23,18 +28,14 @@ pi = math.pi
 def app(app, epw, ui):
     st.write("# " + app["title"])
 
-    with st.sidebar.form(key="sunpath_lat"):
+    with st.sidebar.form(key="sunpath_controls"):
         lat = st.number_input("Latitude", -90.0, 90.0, epw.lat)
-        st.form_submit_button(label="Apply Change")
-
-    AzimuthIncrement = st.sidebar.slider("Azimuth Increment", 1, 45, 10)
-    HorizontalProtractor = st.sidebar.checkbox("Horizontal Protractor", value=False)
-    VerticalProtractor = st.sidebar.checkbox("Vertical Protractor", value=False)
-    ClockTime = st.sidebar.checkbox("Clock Time", value=False)
-
-    with st.sidebar.form(key="sunpath_wallaz"):
+        AzimuthIncrement = st.slider("Azimuth Increment", 1, 45, 10)
+        HorizontalProtractor = st.checkbox("Horizontal Protractor", value=False)
+        VerticalProtractor = st.checkbox("Vertical Protractor", value=False)
+        ClockTime = st.checkbox("Clock Time", value=False)
         WallAzimuth = st.number_input("Wall Azimuth", 0, 359, 185)
-        st.form_submit_button(label="Apply Change")
+        st.form_submit_button(label="Apply changes")
 
     lat = lat * pi / 180
     EqTonly = True
@@ -48,7 +49,7 @@ def app(app, epw, ui):
     # THIS PLOTS THE ISO-ALTITUDE CIRCLES AND RADIAL AZIMUTH LINES
     #######################################
 
-    fig_sun, ax_sun = plt.subplots(1, 1, figsize=(9, 9), tight_layout=True)
+    fig_sun, ax_sun = subplots(1, 1, figsize=(9, 9), tight_layout=True)
 
     for circle in range(90, 0, -10):
         circles_x = []
@@ -126,7 +127,7 @@ def app(app, epw, ui):
             sunpath_y.append(90 * math.cos(azi_list[position + 1]))
         else:
             # in this case we simply need to plot for the entire 24h period
-            for hour in range(0, 25):
+            for hour in range(25):
                 alt_list.append(solar_altitude(day, hour, lat, dec) * 180 / pi)
                 azi_list.append(
                     solar_azimuth(day, hour, lat, alt_list[position] * pi / 180, dec)
@@ -147,7 +148,7 @@ def app(app, epw, ui):
             marker="o",
         )
 
-    for hour in range(0, 25):
+    for hour in range(25):
         time_curve_x = []
         time_curve_y = []
         for day in range(1, 366):
@@ -223,5 +224,4 @@ def app(app, epw, ui):
     ax_sun.legend(loc="lower left", frameon=False)
     ax_sun.axis("off")
 
-    graph, href = ui.base64_to_link_and_graph(fig_sun, fig_title, "jpg", 700, 700)
-    st.write(graph, href, unsafe_allow_html=True)
+    ui.display_figure(fig_sun, fig_title, "jpg", 700, 700)

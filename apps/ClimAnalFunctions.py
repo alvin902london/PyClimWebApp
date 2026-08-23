@@ -12,14 +12,9 @@
 # imports the basic libraries
 import math
 
-import matplotlib
 import numpy as np
 
 # import datetime
-# from matplotlib.pyplot import axis
-
-matplotlib.use("Agg")
-
 # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX########
 # HERE WE OPEN THE CLIMATE FILE AND ASSIGN COORDINATES
 # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX########
@@ -59,6 +54,63 @@ def g(dbt, rh):
         error = math.fabs(lhs - rhmid)
     g = middle
     return g
+
+
+def pss2(t):
+    """Vector saturated vapour pressure equivalent to :func:`pss`."""
+    values = np.asarray(t, dtype=float)
+    kelvin = values + np.where(values >= 0, 273.16, 273.15)
+    positive = 30.59051 - 8.2 * np.log10(kelvin) + 0.0024804 * kelvin - 3142.31 / kelvin
+    negative = 9.5380997 - 2663.91 / kelvin
+    return np.power(10.0, np.where(values >= 0, positive, negative))
+
+
+def fs2(dbt):
+    values = np.asarray(dbt, dtype=float)
+    return np.select(
+        [values < 11, values < 26, values <= 60],
+        [-7.3e-06 * (values + 273.15) + 1.00444,
+         1.32e-05 * (values + 273.15) + 1.004205,
+         4.05e-05 * (values + 273.15) + 1.003497],
+        default=np.nan,
+    )
+
+
+def g2(dbt, relative_humidity):
+    """Vector moisture content; the legacy bisection converges to this expression."""
+    saturation = pss2(dbt)
+    saturated_content = 0.62197 * fs2(dbt) * saturation / (101.325 - fs2(dbt) * saturation)
+    return np.asarray(relative_humidity, dtype=float) * saturated_content / 100.0
+
+
+def pvap2(tdry, twet, screen: bool):
+    dry, wet = np.broadcast_arrays(np.asarray(tdry, dtype=float), np.asarray(twet, dtype=float))
+    # Preserve the effective branching of the historical scalar implementation.
+    correction = np.where((wet < 0) & (not screen), 5.94, 6.66)
+    return pss2(wet) - 101.325 * correction * 1e-4 * (dry - wet)
+
+
+def g_dry_wet2(dbt, twet):
+    pressure = 10 * pvap2(dbt, twet, False)
+    interaction = fs2(dbt)
+    return 0.62197 * interaction * pressure / (1013.25 - interaction * pressure)
+
+
+def twetrh2(tdry, relative_humidity, screen: bool):
+    """Run all wet-bulb bisections together with the legacy 0.25 C tolerance."""
+    dry, target = np.broadcast_arrays(
+        np.asarray(tdry, dtype=float), np.asarray(relative_humidity, dtype=float)
+    )
+    saturation = pss2(dry)
+    wet = dry.copy()
+    step = 64.0
+    while step > 0.25:
+        previous = wet.copy()
+        candidate = wet - step
+        candidate_rh = 100 * pvap2(dry, candidate, screen) / saturation
+        wet = np.where(candidate_rh < target, previous, candidate)
+        step /= 2
+    return wet
 
 
 # def H(dbt,rh):
@@ -275,8 +327,7 @@ def solar_altitude(jday, hour, latitude, Declin):
         math.sin(latitude) * math.sin(Declin)
         - math.cos(latitude) * math.cos(Declin) * math.cos(Hourangle)
     )
-    if solar_altitude < 0:
-        solar_altitude = 0
+    solar_altitude = max(solar_altitude, 0)
     return solar_altitude
 
 
@@ -333,8 +384,7 @@ def cai(wallaz, tilt, solalt, solaz):
     CAI = math.cos(solalt) * math.cos(wallsolaz) * math.sin(tilt) + math.sin(
         solalt
     ) * math.cos(tilt)
-    if CAI < 0:
-        CAI = 0
+    CAI = max(CAI, 0)
     return CAI
 
 
@@ -427,7 +477,13 @@ def igbeta(jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref)
 
 
 def igbeta2(jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref):
-    np.seterr(divide="ignore", invalid="ignore")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return _igbeta2(
+            jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref
+        )
+
+
+def _igbeta2(jday, cai, igh, idh, solalt, tilt, isotropic, DiffuseOnly, groundref):
     ibn = np.where(solalt > 0, (igh - idh) / np.sin(solalt), 0)
     idbeta = np.where(
         isotropic,
@@ -543,19 +599,19 @@ def PerezClearness(solalt, idh, ibn):
         1 + 5.535 * 10**-6 * ThetaZ**3
     )
 
-    if (1 <= clearness) and (clearness < 1.065):
+    if (1 <= clearness < 1.065):
         PerezClearness = 1
-    elif (1.065 < clearness) and (clearness < 1.23):
+    elif (1.065 < clearness < 1.23):
         PerezClearness = 2
-    elif (1.23 < clearness) and (clearness < 1.5):
+    elif (1.23 < clearness < 1.5):
         PerezClearness = 3
-    elif (1.5 < clearness) and (clearness < 1.95):
+    elif (1.5 < clearness < 1.95):
         PerezClearness = 4
-    elif (1.95 < clearness) and (clearness < 2.8):
+    elif (1.95 < clearness < 2.8):
         PerezClearness = 5
-    elif (2.8 < clearness) and (clearness < 4.5):
+    elif (2.8 < clearness < 4.5):
         PerezClearness = 6
-    elif (4.5 < clearness) and (clearness < 6.2):
+    elif (4.5 < clearness < 6.2):
         PerezClearness = 7
     else:
         PerezClearness = 8
@@ -592,7 +648,11 @@ def PerezClearness2(solalt, idh, ibn):
     # PerezClearness = func(solalt, idh, ibn)
     # begin_time = datetime.datetime.now()
 
-    np.seterr(divide="ignore", invalid="ignore")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return _PerezClearness2(solalt, idh, ibn)
+
+
+def _PerezClearness2(solalt, idh, ibn):
     ThetaZ = ((pi / 2) - solalt) * 180 / pi
     clearness = (((idh + ibn) / idh) + 5.535 * 10**-6 * ThetaZ**3) / (
         1 + 5.535 * 10**-6 * ThetaZ**3
@@ -695,18 +755,15 @@ def PerezCoefficients2(clearness):
 
 # these functions calculates diffuse irradiance on a tilted plane using the Perez model
 def idh_perez(jday, cai, solalt, idh, ibn, tilt):
-    if solalt < (5 * pi / 180):
-        solalt = 5 * pi / 180
+    solalt = max(solalt, 5 * pi / 180)
     F11, F12, F13, F21, F22, F23 = PerezCoefficients(PerezClearness(solalt, idh, ibn))
     thetaz = (pi / 2) - solalt
     brightness = PerezBrightness(jday, solalt, idh)
     F1 = F11 + F12 * brightness + F13 * thetaz
-    if F1 < 0:
-        F1 = 0
+    F1 = max(F1, 0)
     F2 = F21 + F22 * brightness + F23 * thetaz
     a1 = math.sin(solalt)
-    if a1 < math.sin(5 * pi / 180):
-        a1 = math.sin(5 * pi / 180)
+    a1 = max(a1, math.sin(5 * pi / 180))
     idh_perez = idh * (
         (1 - F1) * (1 + math.cos(tilt)) / 2 + F1 * cai / a1 + F2 * math.sin(tilt)
     )

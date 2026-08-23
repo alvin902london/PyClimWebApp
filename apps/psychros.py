@@ -13,43 +13,42 @@
 # It also creates a second chart with data translated along the wet bulb line
 # to a defined fraction of the wbtd, to mimic adiabatic (evaporative) cooling.
 
-import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
-from .ClimAnalFunctions import g, g_dry_wet, tsat, twetrh
+from .ClimAnalFunctions import g, g2, g_dry_wet, g_dry_wet2, tsat, twetrh2
+from .helpers.plotting import subplots
+
+MONTHLY_COLOURS = (
+    "firebrick", "salmon", "darkorange", "orange", "gold", "yellow",
+    "yellowgreen", "green", "olive", "cyan", "skyblue", "blue",
+)
 
 
 def app(app, epw, ui):
     st.write("# " + app["title"])
 
-    # Time filter
-    ui.time_filter(app["file_title"])
     temp_list = []
     rh_list = []
-    g_list = []
 
     min_temp = min(np.array(epw.dataframe["Dry Bulb Temperature"]))
     # max_temp = max(np.array(epw.dataframe['Dry Bulb Temperature']))
     # min_temp = min(np.array(epw.file_list[3:])[:,3])
     # max_temp = max(np.array(epw.file_list[3:])[:,3])
     MartinezLimit = True
-    PlotMonthly = st.sidebar.checkbox(
-        "Plot Monthly",
-        value=True,
-        help="If FALSE then there is no distinction between data points for different months",
-    )
-    PlotEvapCool = st.sidebar.checkbox(
-        "PlotEvapCool", value=True, help="Efficiency of the evaporative cooling process"
-    )
-    colour = st.sidebar.color_picker(
-        "Colour Picker",
-        value="#0C791A",
-        help="By default when applying filters, all data should be plotted in the same colour",
-    )
-    # colour = '#0C791A'
-
-    with st.sidebar.form(key="psychros"):
+    with st.sidebar.form(key="psychros_controls"):
+        ui.time_filter(app["file_title"], container=st)
+        PlotMonthly = st.checkbox(
+            "Plot Monthly", value=True,
+            help="If FALSE then there is no distinction between data points for different months",
+        )
+        PlotEvapCool = st.checkbox(
+            "PlotEvapCool", value=True, help="Efficiency of the evaporative cooling process"
+        )
+        colour = st.color_picker(
+            "Colour Picker", value="#0C791A",
+            help="Sets the colour of the evaporative-cooling chart below.",
+        )
         LLdbt = st.number_input(
             "LLdbt",
             min_value=float(min_temp),
@@ -57,15 +56,15 @@ def app(app, epw, ui):
             step=0.5,
             help="Temperature above which data points are shifted to mimic evaporative cooling",
         )  # lower limit of temperature: above which data is shifted
-        st.form_submit_button(label="Apply Change")
-
-    EvapCoolEff = st.sidebar.slider(
-        "EvapCoolEff",
-        0.0,
-        1.0,
-        0.7,
-        help="If TRUE then a separate plot is produced with evaporative cooling mimicked",
-    )  # Proportion of wbtd thar data s shifted to.
+        EvapCoolEff = st.slider(
+            "EvapCoolEff", 0.0, 1.0, 0.7,
+            help="If TRUE then a separate plot is produced with evaporative cooling mimicked",
+        )
+        st.form_submit_button(
+            label="Apply changes",
+            on_click=ui.normalize_time_filter,
+            args=(app["file_title"],),
+        )
     Screen = False  # so that wbt not t_screen is calculated
 
     # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
@@ -75,12 +74,13 @@ def app(app, epw, ui):
     # this popuates lists with the corresponding data
     temp_list = epw.dataframe["Dry Bulb Temperature"].values.tolist()
     rh_list = epw.dataframe["Relative Humidity"].values.tolist()
+    climate_g = g2(np.asarray(temp_list), np.asarray(rh_list))
 
     # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
     # NOW: CREATE THE PSYCHROMETRIC CHART
     # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
-    fig, ax = plt.subplots(1, 1, figsize=(12, 8), tight_layout=True)
+    fig, ax = subplots(1, 1, figsize=(12, 8), tight_layout=True)
 
     # Default values if dataset is not filtered
     daynum_list = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -132,8 +132,7 @@ def app(app, epw, ui):
 
     for temp in range(-10, 60, 5):
         gsat = g_dry_wet(temp, temp)
-        if gsat >= 0.3:
-            gsat = 0.3
+        gsat = min(0.3, gsat)
         temp_x_list.append(temp)
         g_y_list.append(0)
         temp_x_list.append(temp)
@@ -157,25 +156,9 @@ def app(app, epw, ui):
     # #XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
     if not PlotMonthly:
-        for plotpoints in range(0, len(temp_list)):
-            g_list.append(g(temp_list[plotpoints], rh_list[plotpoints]))
-        ax.scatter(temp_list, g_list, c="red", alpha=0.5, s=5)
+        ax.scatter(temp_list, climate_g, c="red", alpha=0.5, s=5)
     else:
         cumhour = 0
-        Colour_list = [
-            "firebrick",
-            "salmon",
-            "darkorange",
-            "orange",
-            "gold",
-            "yellow",
-            "yellowgreen",
-            "green",
-            "olive",
-            "cyan",
-            "skyblue",
-            "blue",
-        ]
         Month_list = [
             "Jan",
             "Feb",
@@ -193,15 +176,15 @@ def app(app, epw, ui):
         Monthly_g = []
         Monthly_t = []
         for month in range(1, 13):
-            for days in range(0, daynum_list[month - 1]):
+            for days in range(daynum_list[month - 1]):
                 for hours in range(1, hour_range):
-                    Monthly_g.append(g(temp_list[cumhour], rh_list[cumhour]))
+                    Monthly_g.append(climate_g[cumhour])
                     Monthly_t.append(temp_list[cumhour])
                     cumhour = cumhour + 1
             ax.scatter(
                 Monthly_t,
                 Monthly_g,
-                c=colour if filter_applied else Colour_list[11 - month],
+                c=colour if filter_applied else MONTHLY_COLOURS[11 - month],
                 label="" if filter_applied else (Month_list[month - 1]),
                 s=6,
                 alpha=0.9,
@@ -220,16 +203,14 @@ def app(app, epw, ui):
     if not filter_applied:
         ax.legend(loc="upper left", frameon=False)
 
-    graph, href = ui.base64_to_link_and_graph(fig, fig_title, "jpg", 700, 700 / 3 * 2)
-    st.write(graph, href, unsafe_allow_html=True)
+    ui.display_figure(fig, fig_title, "jpg", 700, 700 / 3 * 2)
 
     if PlotEvapCool:
         # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
         # RE-CREATE THE PSYCHROMETRIC CHART AND PLOT EVAP-COOLED DATA
         # XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
-        # fig = plt.figure(figsize=(12, 8), tight_layout=True)
-        fig, ax = plt.subplots(1, 1, figsize=(12, 8), tight_layout=True)
+        fig, ax = subplots(1, 1, figsize=(12, 8), tight_layout=True)
 
         temp_x_list = []
         g_y_list = []
@@ -254,8 +235,7 @@ def app(app, epw, ui):
 
         for temp in range(-10, 60, 5):
             gsat = g_dry_wet(temp, temp)
-            if gsat >= 0.3:
-                gsat = 0.3
+            gsat = min(0.3, gsat)
             temp_x_list.append(temp)
             g_y_list.append(0)
             temp_x_list.append(temp)
@@ -274,39 +254,24 @@ def app(app, epw, ui):
             temp_x_list.clear()
             g_y_list.clear()
 
-        shifted_temp_list = []
-        shifted_g_list = []
+        dry = np.asarray(temp_list, dtype=float)
+        wet = twetrh2(dry, np.asarray(rh_list, dtype=float), Screen)
+        lower_limit = 29 + climate_g / -0.0055 if MartinezLimit else LLdbt
+        cooled = dry - EvapCoolEff * (dry - wet)
+        shifted_temp = np.where(dry >= lower_limit, cooled, dry)
+        shifted_g = np.where(
+            dry >= lower_limit, g_dry_wet2(shifted_temp, wet), climate_g
+        )
+        shifted_temp_list, shifted_g_list = shifted_temp.tolist(), shifted_g.tolist()
 
-        for plotpoints in range(0, len(temp_list)):
-            g_list.append(g(temp_list[plotpoints], rh_list[plotpoints]))
-            tdry = temp_list[plotpoints]
-            twet = twetrh(temp_list[plotpoints], rh_list[plotpoints], Screen)
-            wbtd = tdry - twet
-            if MartinezLimit:
-                LLdbt = (
-                    29 + g_list[plotpoints] / -0.0055
-                )  # where -0.0055 = dy/dx of PDEC line
-
-            if tdry >= LLdbt:
-                tdry = tdry - (EvapCoolEff * wbtd)
-                shifted_temp_list.append(tdry)
-                shifted_g_list.append(g_dry_wet(tdry, twet))
-            else:
-                shifted_temp_list.append(temp_list[plotpoints])
-                shifted_g_list.append(g_list[plotpoints])
-
-        ax.scatter(shifted_temp_list, shifted_g_list, c="red", alpha=0.5, s=5)
+        ax.scatter(shifted_temp_list, shifted_g_list, c=colour, alpha=0.5, s=5)
         ax.axis(ymin=-0, ymax=0.03)
         ax.axis(xmin=-10, xmax=60)
         ax.set_xlabel("Dry bulb temperature, $^o$C")
         ax.set_ylabel("Moisture content, kg/kg (dry air)")
 
         ax.axvline(x=60, color="lightgrey")
-        # plt.axis('off')
         fig_title = "Hourly climate data plotted on a psychrometric chart (data transformed to emulate direct evaporative cooling)"
         ax.set_title(fig_title, loc="center")
 
-        graph, href = ui.base64_to_link_and_graph(
-            fig, fig_title, "jpg", 700, 700 / 3 * 2
-        )
-        st.write(graph, href, unsafe_allow_html=True)
+        ui.display_figure(fig, fig_title, "jpg", 700, 700 / 3 * 2)

@@ -17,11 +17,19 @@
 # imports the basic libraries
 import math
 
-import matplotlib.pyplot as plt
+import numpy as np
 import streamlit as st
 
-from .ClimAnalFunctions import (cai, daylength, declin_angle, solar_altitude,
-                                solar_azimuth, time_diff, timeshift)
+from .ClimAnalFunctions import (
+    cai2,
+    daylength2,
+    declin_angle2,
+    solar_altitude2,
+    solar_azimuth2,
+    time_diff2,
+    timeshift,
+)
+from .helpers.plotting import subplots
 
 pi = math.pi
 
@@ -37,23 +45,16 @@ def app(app, epw, ui, timeshift=timeshift):
             epw.lat,
             help="Whilst these charts can be informed by climate data (global coordinates), they can also be generated independently here manually",
         )
-        st.form_submit_button(label="Apply Change")
-
-    DayChoice = st.sidebar.slider("Julian Day Number", 1, 365, 172)
-    wallaz = st.sidebar.slider(
-        "WallAz",
-        0,
-        359,
-        180,
-        help="This is the orientation of the wall: receiving surface",
-    )
-    tilt = st.sidebar.slider(
-        "Tilt",
-        0,
-        179,
-        90,
-        help="This is the tilt of the wall: receiving surface (0 is flat facing up, 179 is flat almost facing down)",
-    )
+        DayChoice = st.slider("Julian Day Number", 1, 365, 172)
+        wallaz = st.slider(
+            "WallAz", 0, 359, 180,
+            help="This is the orientation of the wall: receiving surface",
+        )
+        tilt = st.slider(
+            "Tilt", 0, 179, 90,
+            help="This is the tilt of the wall: receiving surface (0 is flat facing up, 179 is flat almost facing down)",
+        )
+        st.form_submit_button(label="Apply changes")
 
     lat = lat * pi / 180
     wallaz = wallaz * pi / 180
@@ -89,35 +90,21 @@ def app(app, epw, ui, timeshift=timeshift):
     #    global_list.append(float(file_list[i][5]))
     #    diffuse_list.append(float(file_list[i][6]))
 
-    # This is where the daily and hourly solar quantities are calculated, to be ;ater plotted
-    for i in range(1, 365):
-        day_list.append(i)
-        dec_list.append(declin_angle(i))
-        daylength_list.append(daylength(dec_list[i - 1], lat))
-        timediff_list.append(time_diff(i, EqTonly, epw.lng, epw.timezone, timeshift))
-
-        if i == DayChoice:
-            # this loop populates lists for daynuber, solar altitude and solar azimuth for a user-defined day
-            for j in range(1, 24):
-                hour_list.append(j)
-                solalt_list.append(
-                    solar_altitude(i, j, lat, dec_list[i - 1]) * 180 / pi
-                )
-                solaz_list.append(
-                    solar_azimuth(
-                        i, j, lat, solalt_list[j - 1] * pi / 180, dec_list[i - 1]
-                    )
-                    * 180
-                    / pi
-                )
-                cai_list.append(
-                    cai(
-                        wallaz,
-                        tilt,
-                        solalt_list[j - 1] * pi / 180,
-                        solaz_list[j - 1] * pi / 180,
-                    )
-                )
+    # Daily and hourly geometry use the parity-tested NumPy implementations.
+    days = np.arange(1, 365)
+    declinations = declin_angle2(days)
+    day_list = days.tolist()
+    dec_list = declinations.tolist()
+    daylength_list = daylength2(declinations, lat).tolist()
+    timediff_list = time_diff2(days, EqTonly, epw.lng, epw.timezone, timeshift).tolist()
+    hours = np.arange(1, 24)
+    chosen_declination = declin_angle2(np.asarray(DayChoice))
+    altitudes = solar_altitude2(DayChoice, hours, lat, chosen_declination)
+    azimuths = solar_azimuth2(DayChoice, hours, lat, altitudes, chosen_declination)
+    hour_list = hours.tolist()
+    solalt_list = np.degrees(altitudes).tolist()
+    solaz_list = np.degrees(azimuths).tolist()
+    cai_list = cai2(wallaz, tilt, altitudes, azimuths).tolist()
     #            day_global_list.append(global_list[24*(i-1)+j-1])
     #            day_diffuse_list.append(diffuse_list[24*(i-1)+j-1])
     #            igbeta_list.append(igbeta(cai_list[j-1],day_global_list[j-1],day_diffuse_list[j-1],solalt_list[j-1]*pi/180,tilt*pi/180))
@@ -127,7 +114,7 @@ def app(app, epw, ui, timeshift=timeshift):
     # WHEN COMPLETE, CALCULATE AND CREATE GLOBAL IRRADIATION SURFACE PLOT.
 
     # this plots the daily declination angles, as an OO figure
-    fig, axes = plt.subplots(3, 2, figsize=(15, 10), tight_layout=True)
+    fig, axes = subplots(3, 2, figsize=(15, 10), tight_layout=True)
 
     axes[0, 0].plot(day_list, dec_list, "b-")
     axes[0, 0].set_title("Daily declination angles")
@@ -173,5 +160,4 @@ def app(app, epw, ui, timeshift=timeshift):
     # axes[3,0].set_ylabel('Ig_beta')
 
     fig_title = "Solar Geometry Subplots"
-    graph, href = ui.base64_to_link_and_graph(fig, fig_title, "jpg", 700, 700 / 15 * 10)
-    st.write(graph, href, unsafe_allow_html=True)
+    ui.display_figure(fig, fig_title, "jpg", 700, 700 / 15 * 10)

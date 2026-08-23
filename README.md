@@ -28,6 +28,18 @@ Run the development instance at http://localhost:8502
 streamlit run app.py
 ```
 
+Install the test dependencies and run the offline suite:
+
+```bash
+python -m pip install -r requirements-test.txt
+python -m pytest
+```
+
+`requirements.lock` records the fully resolved Python 3.12 development/test
+environment. See [the concurrency design](docs/concurrency.md) for the rendering
+model and [the archived change audit](docs/archive-audit.md) before reviving old
+fork work.
+
 # Installation
 
 See [`deploy.sh`](./deploy.sh) which is a deployment script that will install this app and the nginx web server.

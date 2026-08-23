@@ -1,6 +1,8 @@
-pandas==1.*
-streamlit==1.*
-matplotlib==3.*
-pydeck==0.*
-numpy==1.*
-altair==4.*
+pandas>=2.2,<3
+streamlit==1.61.1
+matplotlib>=3.9,<4
+pydeck>=0.9,<1
+numpy>=1.26,<3
+altair>=5,<6
+diskcache>=5.6,<6
+psutil>=7,<8
