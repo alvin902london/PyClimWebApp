@@ -106,3 +106,40 @@ def test_map_uses_token_free_carto_basemap(monkeypatch):
         == epw_helper.pdk.map_styles.CARTO_LIGHT
     )
     assert rendered["chart_kwargs"]["height"] == 300
+    assert rendered["chart_kwargs"]["key"] == "weather_map"
+    assert callable(rendered["chart_kwargs"]["on_select"])
+    assert rendered["chart_kwargs"]["selection_mode"] == "single-object"
+
+
+def test_map_selection_updates_weather_dataset(monkeypatch):
+    helper = object.__new__(EPWHelper)
+    helper.weather_data_dropdown = [
+        {
+            "title": "First weather station",
+            "file_url": "https://energyplus-weather.s3.amazonaws.com/first.epw",
+        },
+        {
+            "title": "Second weather station",
+            "file_url": "https://energyplus-weather.s3.amazonaws.com/second.epw",
+        },
+    ]
+    session_state = {
+        "weather_data_file": helper.weather_data_dropdown[0],
+        "weather_map": {
+            "selection": {
+                "objects": {
+                    "weather-stations": [
+                        {
+                            "title": "Second weather station",
+                            "file_url": helper.weather_data_dropdown[1]["file_url"],
+                        }
+                    ]
+                }
+            }
+        },
+    }
+    monkeypatch.setattr(epw_helper.st, "session_state", session_state)
+
+    helper._select_weather_data_from_map()
+
+    assert session_state["weather_data_file"] == helper.weather_data_dropdown[1]

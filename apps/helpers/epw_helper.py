@@ -1300,6 +1300,7 @@ class EPWHelper:
         self.file_name = st.sidebar.selectbox(
             "Weather Data File List",
             self.weather_data_dropdown,
+            key="weather_data_file",
             format_func=lambda x: _format(x, "weather_data"),
             help="A list of available weather data files (Keyword Search Enabled)",
         )
@@ -1498,15 +1499,36 @@ class EPWHelper:
         )
         self.dataframe = self.dataframe.loc[filter_operator(range[0], range[1])]
 
-    # This method is under construction. Currently when it's called, it outputs a map pinpointing selections in weather data file list
-    # It is commented out as it's currently unused
+    def _select_weather_data_from_map(self):
+        map_event = st.session_state.get("weather_map")
+        if not map_event:
+            return
+
+        selected_objects = map_event.get("selection", {}).get("objects", {})
+        selected_stations = selected_objects.get("weather-stations", [])
+        if not selected_stations:
+            return
+
+        selected_url = selected_stations[0].get("file_url")
+        selected_weather_data = next(
+            (
+                weather_data
+                for weather_data in self.weather_data_dropdown
+                if weather_data["file_url"] == selected_url
+            ),
+            None,
+        )
+        if selected_weather_data is not None:
+            st.session_state["weather_data_file"] = selected_weather_data
+
     def map_viewer(self):
-        self.weather_data_dropdown = pd.DataFrame(self.weather_data_dropdown)
-        df = self.weather_data_dropdown[["lon", "lat", "title"]]
+        weather_data = pd.DataFrame(self.weather_data_dropdown)
         layer = pdk.Layer(
             "ScatterplotLayer",
-            df,
+            weather_data,
+            id="weather-stations",
             pickable=True,
+            auto_highlight=True,
             opacity=0.8,
             filled=True,
             radius_scale=2,
@@ -1522,7 +1544,8 @@ class EPWHelper:
         layer2 = pdk.Layer(
             "ScatterplotLayer",
             selected,
-            pickable=True,
+            id="selected-weather-station",
+            pickable=False,
             opacity=1,
             filled=True,
             radius_scale=2,
@@ -1555,4 +1578,10 @@ class EPWHelper:
             },
         )
 
-        st.sidebar.pydeck_chart(r, height=300)
+        st.sidebar.pydeck_chart(
+            r,
+            height=300,
+            key="weather_map",
+            on_select=self._select_weather_data_from_map,
+            selection_mode="single-object",
+        )
