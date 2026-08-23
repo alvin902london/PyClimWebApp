@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from apps.helpers import epw_helper
@@ -54,7 +56,9 @@ def test_download_rejects_unapproved_sources(url):
 
 def test_download_rejects_oversized_content(monkeypatch):
     class Response:
-        headers = {"Content-Length": str(epw_helper.EPW_MAX_DOWNLOAD_BYTES + 1)}
+        headers: ClassVar = {
+            "Content-Length": str(epw_helper.EPW_MAX_DOWNLOAD_BYTES + 1)
+        }
 
         def __enter__(self):
             return self

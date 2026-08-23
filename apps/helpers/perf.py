@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
 import os
@@ -9,10 +10,9 @@ import resource
 import tempfile
 import threading
 import time
-import gc
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator
 
 _LOGGER = logging.getLogger("pyclim.performance")
 _RERUN_START: ContextVar[float | None] = ContextVar("pyclim_rerun_start", default=None)

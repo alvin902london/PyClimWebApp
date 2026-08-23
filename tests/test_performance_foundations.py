@@ -1,19 +1,17 @@
 from __future__ import annotations
 
-import io
 import hashlib
+import io
 import json
 import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-import numpy as np
 import pytest
 
+from apps.helpers import artifacts, epw_helper
 from apps.helpers.catalog import load_catalog, sort_by_distance
-from apps.helpers import epw_helper
-from apps.helpers import artifacts
 from apps.helpers.epw_helper import EPWError, _extract_epw_zip
 from apps.helpers.models import CatalogRecord, ChartArtifact, EPWDataset
 from scripts.refresh_catalog import build, station_id

@@ -327,8 +327,7 @@ def solar_altitude(jday, hour, latitude, Declin):
         math.sin(latitude) * math.sin(Declin)
         - math.cos(latitude) * math.cos(Declin) * math.cos(Hourangle)
     )
-    if solar_altitude < 0:
-        solar_altitude = 0
+    solar_altitude = max(solar_altitude, 0)
     return solar_altitude
 
 
@@ -385,8 +384,7 @@ def cai(wallaz, tilt, solalt, solaz):
     CAI = math.cos(solalt) * math.cos(wallsolaz) * math.sin(tilt) + math.sin(
         solalt
     ) * math.cos(tilt)
-    if CAI < 0:
-        CAI = 0
+    CAI = max(CAI, 0)
     return CAI
 
 
@@ -601,19 +599,19 @@ def PerezClearness(solalt, idh, ibn):
         1 + 5.535 * 10**-6 * ThetaZ**3
     )
 
-    if (1 <= clearness) and (clearness < 1.065):
+    if (1 <= clearness < 1.065):
         PerezClearness = 1
-    elif (1.065 < clearness) and (clearness < 1.23):
+    elif (1.065 < clearness < 1.23):
         PerezClearness = 2
-    elif (1.23 < clearness) and (clearness < 1.5):
+    elif (1.23 < clearness < 1.5):
         PerezClearness = 3
-    elif (1.5 < clearness) and (clearness < 1.95):
+    elif (1.5 < clearness < 1.95):
         PerezClearness = 4
-    elif (1.95 < clearness) and (clearness < 2.8):
+    elif (1.95 < clearness < 2.8):
         PerezClearness = 5
-    elif (2.8 < clearness) and (clearness < 4.5):
+    elif (2.8 < clearness < 4.5):
         PerezClearness = 6
-    elif (4.5 < clearness) and (clearness < 6.2):
+    elif (4.5 < clearness < 6.2):
         PerezClearness = 7
     else:
         PerezClearness = 8
@@ -757,18 +755,15 @@ def PerezCoefficients2(clearness):
 
 # these functions calculates diffuse irradiance on a tilted plane using the Perez model
 def idh_perez(jday, cai, solalt, idh, ibn, tilt):
-    if solalt < (5 * pi / 180):
-        solalt = 5 * pi / 180
+    solalt = max(solalt, 5 * pi / 180)
     F11, F12, F13, F21, F22, F23 = PerezCoefficients(PerezClearness(solalt, idh, ibn))
     thetaz = (pi / 2) - solalt
     brightness = PerezBrightness(jday, solalt, idh)
     F1 = F11 + F12 * brightness + F13 * thetaz
-    if F1 < 0:
-        F1 = 0
+    F1 = max(F1, 0)
     F2 = F21 + F22 * brightness + F23 * thetaz
     a1 = math.sin(solalt)
-    if a1 < math.sin(5 * pi / 180):
-        a1 = math.sin(5 * pi / 180)
+    a1 = max(a1, math.sin(5 * pi / 180))
     idh_perez = idh * (
         (1 - F1) * (1 + math.cos(tilt)) / 2 + F1 * cai / a1 + F2 * math.sin(tilt)
     )

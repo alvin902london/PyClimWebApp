@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from collections.abc import Iterator
-from typing import Mapping
 
 import numpy as np
 

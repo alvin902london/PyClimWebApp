@@ -5,10 +5,11 @@ It is called and run (instantiated) in app.py.
 
 # import datetime
 import streamlit as st
+
 from apps.helpers.epw_helper import EPWError, EPWHelper
-from apps.helpers.ui_helper import UIHelper
 from apps.helpers.perf import finish_rerun, start_rerun
 from apps.helpers.station_picker import station_summary
+from apps.helpers.ui_helper import UIHelper
 
 
 class MultiApp:
@@ -72,7 +73,7 @@ class MultiApp:
             st.session_state['epw_valid'] = False
             st.error('Unable to read the selected epw file. Please select a different one.')
         else:
-            st.session_state['epw_valid'] = False if epw.dataframe.empty else True
+            st.session_state['epw_valid'] = not epw.dataframe.empty
 
         # st.write(datetime.datetime.now() - begin_time)
 

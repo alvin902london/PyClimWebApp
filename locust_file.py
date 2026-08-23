@@ -1,5 +1,7 @@
 import time as t
-from locust import HttpUser, task, between
+
+from locust import HttpUser, between, task
+
 
 class AppUser(HttpUser):
     wait_time = between(2,5)

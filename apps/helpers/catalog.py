@@ -17,9 +17,8 @@ CATALOG_PATH = Path(__file__).parents[2] / "data" / "catalog.json.gz"
 
 @lru_cache(maxsize=1)
 def load_catalog() -> tuple[CatalogRecord, ...]:
-    with timed("catalog_load"):
-        with gzip.open(CATALOG_PATH, "rt", encoding="utf-8") as source:
-            return tuple(CatalogRecord(**record) for record in json.load(source))
+    with timed("catalog_load"), gzip.open(CATALOG_PATH, "rt", encoding="utf-8") as source:
+        return tuple(CatalogRecord(**record) for record in json.load(source))
 
 
 @lru_cache(maxsize=1)

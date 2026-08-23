@@ -1,28 +1,27 @@
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 import math
 import operator
 import os
-import re
 import zipfile
 from functools import lru_cache
 from threading import Lock
-from weakref import WeakValueDictionary
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+from weakref import WeakValueDictionary
 
+import numpy as np
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
-import numpy as np
 
 from .artifacts import cache_directory
-from .catalog import load_catalog, sort_by_distance
+from .catalog import load_catalog
 from .models import CatalogRecord, EPWDataset, TimeFilter
 from .perf import timed
-
 
 EPW_MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024
 EPW_MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
@@ -103,9 +102,7 @@ def _extract_epw_zip(data: bytes, expected_epw_name: str) -> bytes:
 
 
 def _disk_cache():
-    try:
-        from diskcache import Cache
-    except ImportError:
+    if importlib.util.find_spec("diskcache") is None:
         return None
     size_mb = max(16, int(os.getenv("PYCLIM_DISK_CACHE_MB", "256")))
     return _open_disk_cache(str(cache_directory()), size_mb)
@@ -1165,11 +1162,7 @@ class EPWHelper:
 
     # These methods (_calculate_d, _sort_list_by_distance) sort locations by euclidean distance
     def _calculate_distance(self, df_latlng, lat_or_lng, default_val):
-        user_latlng = (
-            st.session_state[lat_or_lng]
-            if lat_or_lng in st.session_state
-            else default_val
-        )
+        user_latlng = st.session_state.get(lat_or_lng, default_val)
         d1 = math.radians(user_latlng)
         d2 = np.radians(df_latlng.astype(float))
         d3 = d2 - d1
@@ -1187,12 +1180,10 @@ class EPWHelper:
         return result.sort_values("distance")
 
     def _is_sort_by_distance(self):
-        if "filter_option" in st.session_state:
-            if st.session_state.filter_option == self.filter_list:
-                return False
-            # elif st.session_state.filter_option == self.sort_list:
-            #     return True
-        return True
+        return not (
+            "filter_option" in st.session_state
+            and st.session_state.filter_option == self.filter_list
+        )
 
     # This method converts the data object to a dataframe with columns like coordinates and epw file names;
     # it also sorts the dataframe according to the preferred order
@@ -1317,9 +1308,7 @@ class EPWHelper:
 
                     state_dropdown = []
                     if "country" in st.session_state:
-                        if st.session_state["country"] == "all":
-                            state_dropdown = []
-                        elif st.session_state["country"] is None:
+                        if st.session_state["country"] == "all" or st.session_state["country"] is None:
                             state_dropdown = []
                         elif not states_filtered[
                             states_filtered["country"] == st.session_state["country"]
@@ -1342,11 +1331,11 @@ class EPWHelper:
         ].to_dict("records")
 
         def _filter_check(filter_word):
-            if filter_word in st.session_state:
-                if st.session_state[filter_word] is not None:
-                    if "all" not in st.session_state[filter_word]:
-                        return True
-            return False
+            return (
+                filter_word in st.session_state
+                and st.session_state[filter_word] is not None
+                and "all" not in st.session_state[filter_word]
+            )
 
         for filter_word in ["state", "country", "region"]:
             if _filter_check(filter_word):
@@ -1368,14 +1357,21 @@ class EPWHelper:
     # This method is callback. This method resets the settings when another radio option is selected.
     def _filter_settings_reset(self):
         if "filter_option" in st.session_state:
-            if st.session_state.filter_option != self.sort_list:
-                if "user_lat" in st.session_state:
-                    st.session_state.user_lat = self.default_lat
-                if "user_lng" in st.session_state:
-                    st.session_state.user_lng = self.default_lon
-            if st.session_state.filter_option != self.filter_list:
-                if "region" in st.session_state:
-                    st.session_state.region = "all"
+            if (
+                st.session_state.filter_option != self.sort_list
+                and "user_lat" in st.session_state
+            ):
+                st.session_state.user_lat = self.default_lat
+            if (
+                st.session_state.filter_option != self.sort_list
+                and "user_lng" in st.session_state
+            ):
+                st.session_state.user_lng = self.default_lon
+            if (
+                st.session_state.filter_option != self.filter_list
+                and "region" in st.session_state
+            ):
+                st.session_state.region = "all"
 
     # def _get_advanced_search_dropdowns(self):
     #     regions = self.weather_data_file_list['region'].unique()
@@ -1508,7 +1504,7 @@ class EPWHelper:
             "start_hour": 1,
             "end_hour": 24,
         }
-        for var in time_var.keys():
+        for var in time_var:
             if file_title + "_" + var in st.session_state:
                 if (var == "start_month") | (var == "end_month"):
                     time_var[var] = st.session_state[file_title + "_" + var]["value"]

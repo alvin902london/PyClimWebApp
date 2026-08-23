@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import tempfile
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from weakref import WeakValueDictionary
-from typing import Callable
 
 import streamlit as st
 
@@ -29,9 +30,8 @@ def cache_directory() -> Path:
 
 
 def _cache():
-    try:
-        from diskcache import Cache
-    except ImportError:  # Keep local development usable before dependencies are installed.
+    if importlib.util.find_spec("diskcache") is None:
+        # Keep local development usable before dependencies are installed.
         return None
     size_mb = max(16, int(os.getenv("PYCLIM_DISK_CACHE_MB", "256")))
     return _open_cache(str(cache_directory()), size_mb)

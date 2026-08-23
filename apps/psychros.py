@@ -16,8 +16,7 @@
 import numpy as np
 import streamlit as st
 
-from .ClimAnalFunctions import (g, g2, g_dry_wet, g_dry_wet2, tsat,
-                                twetrh2)
+from .ClimAnalFunctions import g, g2, g_dry_wet, g_dry_wet2, tsat, twetrh2
 from .helpers.plotting import subplots
 
 MONTHLY_COLOURS = (
@@ -31,7 +30,6 @@ def app(app, epw, ui):
 
     temp_list = []
     rh_list = []
-    g_list = []
 
     min_temp = min(np.array(epw.dataframe["Dry Bulb Temperature"]))
     # max_temp = max(np.array(epw.dataframe['Dry Bulb Temperature']))
@@ -134,8 +132,7 @@ def app(app, epw, ui):
 
     for temp in range(-10, 60, 5):
         gsat = g_dry_wet(temp, temp)
-        if gsat >= 0.3:
-            gsat = 0.3
+        gsat = min(0.3, gsat)
         temp_x_list.append(temp)
         g_y_list.append(0)
         temp_x_list.append(temp)
@@ -159,7 +156,6 @@ def app(app, epw, ui):
     # #XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
     if not PlotMonthly:
-        g_list = climate_g.tolist()
         ax.scatter(temp_list, climate_g, c="red", alpha=0.5, s=5)
     else:
         cumhour = 0
@@ -180,7 +176,7 @@ def app(app, epw, ui):
         Monthly_g = []
         Monthly_t = []
         for month in range(1, 13):
-            for days in range(0, daynum_list[month - 1]):
+            for days in range(daynum_list[month - 1]):
                 for hours in range(1, hour_range):
                     Monthly_g.append(climate_g[cumhour])
                     Monthly_t.append(temp_list[cumhour])
@@ -239,8 +235,7 @@ def app(app, epw, ui):
 
         for temp in range(-10, 60, 5):
             gsat = g_dry_wet(temp, temp)
-            if gsat >= 0.3:
-                gsat = 0.3
+            gsat = min(0.3, gsat)
             temp_x_list.append(temp)
             g_y_list.append(0)
             temp_x_list.append(temp)

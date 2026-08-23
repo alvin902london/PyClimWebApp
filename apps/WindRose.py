@@ -5,8 +5,10 @@
 # early-stage bioclimatic design concepts.                                               #
 ##########################################################################################
 
-import numpy as np
 from dataclasses import dataclass
+
+import numpy as np
+
 # THIS MODULE SIMPLY CREATES A POLAR WIND ROSE PLOT.
 import streamlit as st
 
@@ -135,7 +137,7 @@ def render_wind_rose(result: WindRoseResult,
                      parameters: WindRoseParameters) -> ChartArtifact:
     """Render a reusable artifact without Streamlit calls."""
     azimuth = np.radians(np.linspace(0, 360, parameters.sectors + 1))
-    fig, ax = subplots(subplot_kw=dict(projection="polar"), tight_layout=True)
+    fig, ax = subplots(subplot_kw={"projection": "polar"}, tight_layout=True)
     if parameters.plot_temperature:
         radial = np.linspace(result.min_temperature, result.max_temperature + 2,
                              result.max_temperature - result.min_temperature + 1)

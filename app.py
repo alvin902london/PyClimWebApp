@@ -1,12 +1,19 @@
-from multiapp import MultiApp
 # import random
 # import datetime
 # import psutil
 # import tracemalloc
 # import streamlit as st
-
 # 1. Import your features here using file names (without extension)
-from apps import sunpath, WindRose, SolarGeo_subplots_solartime, WeatherAnalysis, SolarIrradiation_Aniso, psychros, intro
+from apps import (
+    SolarGeo_subplots_solartime,
+    SolarIrradiation_Aniso,
+    WeatherAnalysis,
+    WindRose,
+    intro,
+    psychros,
+    sunpath,
+)
+from multiapp import MultiApp
 
 app = MultiApp()
 

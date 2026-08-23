@@ -29,7 +29,6 @@ class UIHelper:
             display_width=width,
             display_height=height,
         ))
-        return None
 
     # def format_selector(self):
     #     options = ['jpg', 'png', 'svg', 'pdf']
@@ -85,12 +84,13 @@ class UIHelper:
     def _check_day(self, start_or_end):
         day = st.session_state["session_keys"][start_or_end + "_day"]
         month = st.session_state["session_keys"][start_or_end + "_month"]
-        if (day in st.session_state) & (month in st.session_state):
-            # If the previously selected day exceeded the day range in the newly selected month, it's reset to 1.
-            if st.session_state[day] > (
-                len(self.days[st.session_state[month]["value"] - 1])
-            ):
-                st.session_state[day] = 1
+        if (
+            (day in st.session_state) & (month in st.session_state)
+            and st.session_state[day]
+            > len(self.days[st.session_state[month]["value"] - 1])
+        ):
+            # Reset days that do not exist in the newly selected month.
+            st.session_state[day] = 1
 
     def normalize_time_filter(self, feature):
         """Clamp submitted days to their selected month without widget callbacks."""
@@ -262,11 +262,11 @@ class UIHelper:
             "start_hour": 1,
             "end_hour": 24,
         }
-        for var in time_var.keys():
+        for var, default in time_var.items():
             if feature + "_" + var in st.session_state:
                 if (var == "start_month") | (var == "end_month"):
-                    if st.session_state[feature + "_" + var]["value"] != time_var[var]:
+                    if st.session_state[feature + "_" + var]["value"] != default:
                         return True
-                elif st.session_state[feature + "_" + var] != time_var[var]:
+                elif st.session_state[feature + "_" + var] != default:
                     return True
         return False

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import wraps
 from io import BytesIO
 from threading import RLock
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-
 
 _MATPLOTLIB_LOCK = RLock()
 _F = TypeVar("_F", bound=Callable[..., Any])

@@ -13,8 +13,13 @@ import math
 
 import streamlit as st
 
-from .ClimAnalFunctions import (declin_angle, solar_altitude, solar_azimuth,
-                                sunrise_time, time_diff)
+from .ClimAnalFunctions import (
+    declin_angle,
+    solar_altitude,
+    solar_azimuth,
+    sunrise_time,
+    time_diff,
+)
 from .helpers.plotting import subplots
 
 pi = math.pi
@@ -122,7 +127,7 @@ def app(app, epw, ui):
             sunpath_y.append(90 * math.cos(azi_list[position + 1]))
         else:
             # in this case we simply need to plot for the entire 24h period
-            for hour in range(0, 25):
+            for hour in range(25):
                 alt_list.append(solar_altitude(day, hour, lat, dec) * 180 / pi)
                 azi_list.append(
                     solar_azimuth(day, hour, lat, alt_list[position] * pi / 180, dec)
@@ -143,7 +148,7 @@ def app(app, epw, ui):
             marker="o",
         )
 
-    for hour in range(0, 25):
+    for hour in range(25):
         time_curve_x = []
         time_curve_y = []
         for day in range(1, 366):

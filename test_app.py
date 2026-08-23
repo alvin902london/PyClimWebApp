@@ -2,6 +2,7 @@
 # https://docs.streamlit.io/develop/api-reference/app-testing
 
 import os
+
 import streamlit.testing.v1
 
 from apps.helpers.epw_helper import EPWHelper
@@ -33,11 +34,11 @@ def _catalog() -> dict:
     }
 
 
-def test_app(monkeypatch, path: str = None, timeout: int = None):
+def test_app(monkeypatch, path: str | None = None, timeout: int | None = None):
     monkeypatch.setattr(EPWHelper, "_get_db", staticmethod(_catalog))
     monkeypatch.setattr(EPWHelper, "_download_epw", staticmethod(lambda _url: _epw_bytes()))
     path = path or os.getenv("STREAMLIT_APP_PATH", "app.py")
-    timeout = int(timeout or os.getenv('STREAMLIT_TEST_TIMEOUT', 60))
+    timeout = int(timeout or os.getenv('STREAMLIT_TEST_TIMEOUT', "60"))
 
     app_test = streamlit.testing.v1.AppTest.from_file(path)
 

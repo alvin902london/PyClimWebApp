@@ -20,8 +20,15 @@ import math
 import numpy as np
 import streamlit as st
 
-from .ClimAnalFunctions import (cai2, daylength2, declin_angle2, solar_altitude2,
-                                solar_azimuth2, time_diff2, timeshift)
+from .ClimAnalFunctions import (
+    cai2,
+    daylength2,
+    declin_angle2,
+    solar_altitude2,
+    solar_azimuth2,
+    time_diff2,
+    timeshift,
+)
 from .helpers.plotting import subplots
 
 pi = math.pi

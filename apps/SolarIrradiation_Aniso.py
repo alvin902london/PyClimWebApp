@@ -17,14 +17,21 @@ from dataclasses import dataclass
 import numpy as np
 import streamlit as st
 
-from .ClimAnalFunctions import (cai2, declin_angle2, groundref, igbeta2,
-                                solar_altitude2, solar_azimuth2, time_diff2,
-                                timeshift)
-from .helpers.capacity import AnalysisCapacityError, heavy_analysis_slot
+from .ClimAnalFunctions import (
+    cai2,
+    declin_angle2,
+    groundref,
+    igbeta2,
+    solar_altitude2,
+    solar_azimuth2,
+    time_diff2,
+    timeshift,
+)
 from .helpers.artifacts import artifact_key, display_artifact, get_or_render
+from .helpers.capacity import AnalysisCapacityError, heavy_analysis_slot
 from .helpers.models import ChartArtifact
-from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
 from .helpers.perf import timed
+from .helpers.plotting import figure_to_bytes, serialized_matplotlib, subplots
 
 pi = math.pi
 

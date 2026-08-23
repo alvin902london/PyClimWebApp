@@ -7,25 +7,30 @@ import numpy as np
 
 from apps.ClimAnalFunctions import (
     PerezClearness2,
+    Tground,
     cai,
     cai2,
     declin_angle,
     declin_angle2,
+    g,
+    g2,
     igbeta2,
     solar_altitude,
     solar_altitude2,
     time_diff,
     time_diff2,
-    g,
-    g2,
     twetrh,
     twetrh2,
-    Tground,
 )
-from apps.SolarIrradiation_Aniso import _calculate_annual_irradiation
-from apps.WindRose import WindRoseParameters, calculate_wind_rose
-from apps.WeatherAnalysis import WeatherParameters, calculate, dataset_cache_id, MONTH_DAYS
 from apps.helpers.epw_helper import EPWHelper
+from apps.SolarIrradiation_Aniso import _calculate_annual_irradiation
+from apps.WeatherAnalysis import (
+    MONTH_DAYS,
+    WeatherParameters,
+    calculate,
+    dataset_cache_id,
+)
+from apps.WindRose import WindRoseParameters, calculate_wind_rose
 from tests.test_streamlit_sessions import _annual_epw_bytes
 
 

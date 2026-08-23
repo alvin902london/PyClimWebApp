@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-import math
 import hashlib
+import math
 from dataclasses import dataclass
 
 import numpy as np
 import streamlit as st
 
 from .ClimAnalFunctions import (
-    LumEff2, Tground, declin_angle2, solar_altitude2, sunrise_time2,
-    time_diff2, timeshift,
+    LumEff2,
+    Tground,
+    declin_angle2,
+    solar_altitude2,
+    sunrise_time2,
+    time_diff2,
+    timeshift,
 )
 from .helpers.artifacts import artifact_key, display_artifact, get_or_render
 from .helpers.catalog import by_station_id
