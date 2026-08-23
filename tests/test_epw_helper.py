@@ -70,3 +70,39 @@ def test_download_rejects_oversized_content(monkeypatch):
         epw_helper._download_limited(
             "https://energyplus-weather.s3.amazonaws.com/file.epw"
         )
+
+
+def test_map_uses_token_free_carto_basemap(monkeypatch):
+    helper = object.__new__(EPWHelper)
+    helper.weather_data_dropdown = [
+        {
+            "lon": -1.5,
+            "lat": 53.4,
+            "title": "Test weather station",
+            "file_url": "https://energyplus-weather.s3.amazonaws.com/test.epw",
+        }
+    ]
+    helper.file_name = helper.weather_data_dropdown[0]
+
+    rendered = {}
+    original_deck = epw_helper.pdk.Deck
+
+    def capture_deck(*args, **kwargs):
+        rendered["deck_kwargs"] = kwargs
+        return original_deck(*args, **kwargs)
+
+    def capture_chart(deck, **kwargs):
+        rendered["deck"] = deck
+        rendered["chart_kwargs"] = kwargs
+
+    monkeypatch.setattr(epw_helper.pdk, "Deck", capture_deck)
+    monkeypatch.setattr(epw_helper.st.sidebar, "pydeck_chart", capture_chart)
+
+    helper.map_viewer()
+
+    assert rendered["deck_kwargs"]["map_provider"] == "carto"
+    assert (
+        rendered["deck_kwargs"]["map_style"]
+        == epw_helper.pdk.map_styles.CARTO_DARK
+    )
+    assert rendered["chart_kwargs"]["height"] == 300

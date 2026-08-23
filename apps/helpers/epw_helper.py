@@ -1510,8 +1510,8 @@ class EPWHelper:
             opacity=0.8,
             filled=True,
             radius_scale=2,
-            radius_min_pixels=10,
-            radius_max_pixels=4,
+            radius_min_pixels=3,
+            radius_max_pixels=10,
             line_width_min_pixels=0.01,
             get_position="[lon, lat]",
             get_fill_color=[200, 27, 27],
@@ -1526,8 +1526,8 @@ class EPWHelper:
             opacity=1,
             filled=True,
             radius_scale=2,
-            radius_min_pixels=10,
-            radius_max_pixels=7,
+            radius_min_pixels=5,
+            radius_max_pixels=12,
             line_width_min_pixels=0.01,
             get_position="[lon, lat]",
             get_fill_color=[16, 12, 200],
@@ -1545,7 +1545,8 @@ class EPWHelper:
 
         r = pdk.Deck(
             layers=[layer, layer2],
-            map_style="mapbox://styles/mapbox/streets-v11",
+            map_provider="carto",
+            map_style=pdk.map_styles.CARTO_DARK,
             initial_view_state=view_state,
             tooltip={
                 "html": "<b>Title: </b> {title} <br />"
@@ -1554,4 +1555,4 @@ class EPWHelper:
             },
         )
 
-        st.sidebar.pydeck_chart(r)
+        st.sidebar.pydeck_chart(r, height=300)
