@@ -83,13 +83,22 @@ def app(app, epw, ui):
         PlotTemp, TempInterval,
     )
     station_id = getattr(getattr(epw, "dataset", None), "station_id", epw.file_name.get("station_id", epw.file_name["file_url"]))
+    if getattr(epw, "dataset", None) is not None:
+        mask = getattr(epw, "filter_mask", slice(None))
+        speed = epw.dataset.wind_speed[mask]
+        direction = epw.dataset.wind_direction[mask]
+        temperature = epw.dataset.dry_bulb_temperature[mask]
+        filter_spec = getattr(epw, "time_filter", None)
+    else:
+        speed = epw.dataframe["Wind Speed"].to_numpy(copy=False)
+        direction = epw.dataframe["Wind Direction"].to_numpy(copy=False)
+        temperature = epw.dataframe["Dry Bulb Temperature"].to_numpy(copy=False)
+        filter_spec = None
     artifact = get_or_render(
-        artifact_key("wind_rose", station_id, parameters),
+        artifact_key("wind_rose", station_id, (parameters, filter_spec)),
         lambda: render_wind_rose(
             calculate_wind_rose(
-                epw.dataframe["Wind Speed"].to_numpy(),
-                epw.dataframe["Wind Direction"].to_numpy(),
-                epw.dataframe["Dry Bulb Temperature"].to_numpy(),
+                speed, direction, temperature,
                 parameters,
             ),
             parameters,

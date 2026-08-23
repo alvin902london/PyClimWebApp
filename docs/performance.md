@@ -1,56 +1,93 @@
-# Performance overhaul
+# Bandwidth and memory performance
 
-PyClim targets a single Streamlit 1.61.1 process on a 1–2 core, 1 GB server.
-Set `PYCLIM_PERF_LOG=1` for structured JSON log events covering catalog load,
-download, parse, chart render, and total rerun time. The optional Playwright suite
-in `benchmarks/browser_performance.py` records page readiness, interaction
-latency, HTTP transfer size, WebSocket bytes, and ten-session p95 latency.
+PyClim targets one Streamlit 1.61.1 process behind nginx on a 2 GB Lightsail
+instance. Set `PYCLIM_PERF_LOG=1` to emit JSON events for catalog, download,
+parse, calculation/render stages, chart bytes, station candidate counts, rerun
+duration, RSS/peak RSS, and disk-cache size/count. Process gauges are rate-limited
+to one sample per 30 seconds.
 
 ## Reproducible baseline
 
-Measurements captured before this refactor on the target profile:
+Measurements before the bandwidth pass (2026-08-23):
 
 | Scenario | Baseline |
 | --- | ---: |
-| Initial load | ~3.9 s |
-| Map specification | ~1.06 MB |
-| Weather Analysis server time | ~1.3 s |
-| Weather Analysis markup | ~6.4 MB |
-| Other charts | ~0.2–1.0 s |
+| Ordinary analysis rerun | 380–385 KB before HTTP assets |
+| Recurring station map | 238 KB |
+| Repeated single session | approximately 246 MB RSS |
+| Ten retained test sessions | approximately 279 MB RSS |
+| Weather figures constructed per rerun | 8 |
 
-## Implemented measurements and payload checks
+## Local result
 
-The catalog snapshot contains 3,034 stations and is 145 KB gzip-compressed. The
-complete compact Deck specification is 283 KB in the deterministic payload check,
-down from 1.06 MB. It contains station ID, concise title, latitude, and longitude;
-EPW and ZIP URLs never reach the browser. Chart figures are serialized once at
-150 DPI, displayed as bytes, and reused by the no-rerun download button instead
-of appearing twice in base64 HTML.
+The station catalog and map are now absent from ordinary reruns. The on-demand
+picker serializes no more than 100 URL-free records. Deterministic candidate JSON
+is 8,757 bytes (2,690 bytes gzip), and a real browser picker update was 28,632
+uncompressed WebSocket bytes, both below the 50 KB picker budget.
 
-Local verification on 2026-08-23 with Python 3.12.11 recorded a 1.44 s cold
-process/import start and 89–107 ms warm About reruns. A real 8,760-row EnergyPlus
-ZIP took 1.235 s for cold download, validation, extraction, and parsing, then
-0.3 ms from the parsed cache. The representative annual-irradiation artifact was
-62 KB and Wind Rose was 119 KB. These are development-machine checks; the
-deployed browser benchmark remains the authority for target-host p95 latency.
+A warm local Chromium run against Streamlit directly (without nginx compression)
+recorded 4,975 WebSocket bytes and 21,685 media bytes for a chart change. The
+same browser transferred only 97,720 media bytes across 30 alternating chart
+reruns because content-addressed images were reused. The measured server RSS was
+209,682,432 bytes after five reruns and 199,131,136 bytes after thirty (no growth).
+This models roughly 5 MB of application messages for 1,000 comparable reruns,
+plus one-time chart media, comfortably below the 200 MB transfer objective.
 
-Run the verification suite under the declared runtime:
+All eight Weather Analysis artifacts were measured independently:
+
+| Chart | Bytes |
+| --- | ---: |
+| Ground temperature | 44,880 |
+| Temperature distribution | 69,749 |
+| Wind distribution | 47,636 |
+| Illuminance availability | 46,763 |
+| Monthly degree days | 73,924 |
+| Violin plots | 118,978 |
+| Solar availability | 74,337 |
+| Daylight availability | 95,759 |
+
+The largest is 119 KB, below both the 500 KB hard target and 250 KB preference.
+Weather shared calculation took 1.31 ms on the development machine; only the
+selected figure is constructed, and final artifacts are cached by station,
+committed parameters, selected chart, and renderer version.
+
+A ten-context local Chromium stress run left the Streamlit process at 205 MB RSS.
+Its browser-side p95 latency exceeded the one-second production target while ten
+Chromium contexts competed on the development host, so production concurrency
+latency remains a required Lightsail gate rather than a claimed pass.
+
+## Running measurements
+
+Install Playwright and Chromium, start the app, and run:
 
 ```sh
-python -m pytest -q
-python scripts/refresh_catalog.py --source master.geojson
+PYCLIM_BENCHMARK_URL=http://localhost:8502 \
+PYCLIM_BENCHMARK_PID=$(pgrep -f 'streamlit run app.py') \
 python benchmarks/browser_performance.py
 ```
 
-Production latency numbers depend on host CPU and network and should be appended
-from the browser benchmark on the deployed 1 GB host. Acceptance budgets are:
-navigation under 200 ms, cached data/charts under 500 ms, normal uncached work
-under 1.5 s, payloads under 750 KB (charts target 500 KB), and ten cached sessions
-with p95 below one second.
+The suite uses the current `Page:` control and reports encoded HTTP content
+lengths, received/sent WebSocket frames, media transfer, station-picker size,
+reconnect latency, thirty repeated reruns, RSS growth, and ten-session p95.
+Run it through nginx on Lightsail: direct Streamlit measurements do not exercise
+WebSocket compression or immutable nginx cache headers.
+
+## Production acceptance gate
+
+Before public traffic, append the Lightsail results here and verify:
+
+- ordinary application messages below 40 KB uncompressed (15 KB compressed target);
+- picker messages below 50 KB and no more than 100 candidates;
+- no repeated media body for an identical content-addressed chart;
+- 30-rerun RSS growth no greater than 10 MB after rerun five;
+- ten cached sessions below 500 MB steady RSS and p95 below one second;
+- peak RSS below 1.2 GB cached and 1.5 GB uncached;
+- nginx byte totals model below 200 MB for 1,000 representative reruns.
 
 ## Cache configuration
 
-`PYCLIM_CACHE_DIR` selects the concurrency-safe disk cache directory;
-`PYCLIM_DISK_CACHE_MB` defaults to 512. Downloads expire after seven days,
-parsed immutable datasets after 24 hours with at most 16 entries. The systemd
-unit uses `CacheDirectory=pyclim`, which creates `/var/cache/pyclim` safely.
+`PYCLIM_CACHE_DIR` selects the concurrency-safe disk cache. The default
+`PYCLIM_DISK_CACHE_MB` is 256 for the trial. Downloads expire after seven days;
+immutable parsed datasets are shared for 24 hours with at most 16 entries.
+The systemd unit creates `/var/cache/pyclim`, warns at 1.5 GB, and enforces a
+1.8 GB process limit.

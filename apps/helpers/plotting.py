@@ -52,7 +52,13 @@ def render_lock() -> RLock:
 def figure_to_bytes(figure: Figure, image_format: str = "jpg", dpi: int = 150) -> bytes:
     """Serialize a figure while participating in the shared render transaction."""
 
-    with _MATPLOTLIB_LOCK, BytesIO() as buffer:
-        options = {"quality": 85, "optimize": True, "progressive": True} if image_format in {"jpg", "jpeg"} else {"optimize": True}
-        figure.savefig(buffer, format=image_format, dpi=dpi, pil_kwargs=options)
-        return buffer.getvalue()
+    try:
+        with _MATPLOTLIB_LOCK, BytesIO() as buffer:
+            options = {"quality": 82, "optimize": True, "progressive": True} if image_format in {"jpg", "jpeg"} else {"optimize": True}
+            figure.savefig(buffer, format=image_format, dpi=dpi, pil_kwargs=options)
+            return buffer.getvalue()
+    finally:
+        # Figure objects are not registered with pyplot, but clearing them is
+        # still important: axes can retain several full-year arrays.
+        with _MATPLOTLIB_LOCK:
+            figure.clear()

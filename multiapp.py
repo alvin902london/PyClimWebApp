@@ -8,6 +8,7 @@ import streamlit as st
 from apps.helpers.epw_helper import EPWError, EPWHelper
 from apps.helpers.ui_helper import UIHelper
 from apps.helpers.perf import finish_rerun, start_rerun
+from apps.helpers.station_picker import station_summary
 
 
 class MultiApp:
@@ -48,9 +49,16 @@ class MultiApp:
             return
 
         epw = EPWHelper()
-        # Display sorting/filtering functionalities
-        epw.advanced_search()
-        epw.map_viewer()
+        # Ordinary chart reruns send only this compact committed-station summary.
+        # The catalog and map exist solely inside the on-demand picker dialog.
+        station = station_summary()
+        epw.file_name = {
+            "station_id": station.station_id, "title": station.title,
+            "file_url": station.epw_url, "zip_url": station.zip_url,
+            "region": station.region, "country": station.country,
+            "state": station.state, "lon": station.longitude,
+            "lat": station.latitude,
+        }
 
         if 'epw_valid' not in st.session_state:
             st.session_state['epw_valid'] = True

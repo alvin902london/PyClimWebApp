@@ -7,6 +7,9 @@ import operator
 import os
 import re
 import zipfile
+from functools import lru_cache
+from threading import Lock
+from weakref import WeakValueDictionary
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -17,7 +20,7 @@ import numpy as np
 
 from .artifacts import cache_directory
 from .catalog import load_catalog, sort_by_distance
-from .models import CatalogRecord, EPWDataset
+from .models import CatalogRecord, EPWDataset, TimeFilter
 from .perf import timed
 
 
@@ -31,6 +34,8 @@ EPW_ALLOWED_HOSTS = frozenset(
         "raw.githubusercontent.com",
     }
 )
+_DOWNLOAD_LOCKS: WeakValueDictionary[str, Lock] = WeakValueDictionary()
+_DOWNLOAD_LOCKS_GUARD = Lock()
 
 
 class EPWError(ValueError):
@@ -102,8 +107,14 @@ def _disk_cache():
         from diskcache import Cache
     except ImportError:
         return None
-    size_mb = max(16, int(os.getenv("PYCLIM_DISK_CACHE_MB", "512")))
-    return Cache(str(cache_directory()), size_limit=size_mb * 1024 * 1024)
+    size_mb = max(16, int(os.getenv("PYCLIM_DISK_CACHE_MB", "256")))
+    return _open_disk_cache(str(cache_directory()), size_mb)
+
+
+@lru_cache(maxsize=8)
+def _open_disk_cache(path: str, size_mb: int):
+    from diskcache import Cache
+    return Cache(path, size_limit=size_mb * 1024 * 1024)
 
 
 def _cached_download(url: str) -> bytes:
@@ -113,8 +124,11 @@ def _cached_download(url: str) -> bytes:
         cached = cache.get(key)
         if isinstance(cached, bytes):
             return cached
-        # diskcache transactions prevent duplicate transfers across sessions/processes.
-        with cache.transact():
+        with _DOWNLOAD_LOCKS_GUARD:
+            key_lock = _DOWNLOAD_LOCKS.setdefault(key, Lock())
+        # The process lock provides thread single-flight; diskcache supplies the
+        # bounded, atomic persistence used across restarts.
+        with key_lock:
             cached = cache.get(key)
             if not isinstance(cached, bytes):
                 with timed("dataset_download", url=url):
@@ -157,6 +171,12 @@ class EPWHelper:
         self.file_name = {}
         self.default_lat = 53.4
         self.default_lon = -1.5
+        self.weather_data_file_list = None
+        self.weather_data_dropdown = None
+        # The on-demand station picker owns catalog search metadata. Returning
+        # here avoids rebuilding the legacy URL exclusion list and country/state
+        # dictionaries in every session on every rerun.
+        return
         self.df_in_question = [
             "https://energyplus-weather.s3.amazonaws.com/south_america_wmo_region_3/ARG/ARG_Chaco_Saenz.Pena.AP_871490_ArgTMY/ARG_Chaco_Saenz.Pena.AP_871490_ArgTMY.epw",
             "https://energyplus-weather.s3.amazonaws.com/south_america_wmo_region_3/BRA/ATA_Estacao.Comandante.Ferraz.892520_INMET/ATA_Estacao.Comandante.Ferraz.892520_INMET.epw",
@@ -975,8 +995,8 @@ class EPWHelper:
         self.dataframe = dataset_to_dataframe(dataset)
 
     @staticmethod
-    @st.cache_data(ttl=24 * 60 * 60, max_entries=64, show_spinner=False)
     def _download_epw(url: str) -> bytes:
+        """Direct uncatalogued fallback; persistence belongs only to diskcache."""
         return _download_limited(url)
 
     def _read(self, data: bytes):
@@ -1495,6 +1515,26 @@ class EPWHelper:
                 else:
                     time_var[var] = st.session_state[file_title + "_" + var]
 
+        self.time_filter = TimeFilter(**time_var)
+        if getattr(self, "dataset", None) is not None:
+            date = self.dataset.month * 32 + self.dataset.day
+            start_date = self.time_filter.start_month * 32 + self.time_filter.start_day
+            end_date = self.time_filter.end_month * 32 + self.time_filter.end_day
+            date_mask = ((date >= start_date) & (date <= end_date) if end_date >= start_date
+                         else (date >= start_date) | (date <= end_date))
+            hour_mask = ((self.dataset.hour >= self.time_filter.start_hour)
+                         & (self.dataset.hour <= self.time_filter.end_hour)
+                         if self.time_filter.end_hour >= self.time_filter.start_hour
+                         else (self.dataset.hour >= self.time_filter.start_hour)
+                         | (self.dataset.hour <= self.time_filter.end_hour))
+            self.filter_mask = np.asarray(date_mask & hour_mask)
+            self.filter_mask.setflags(write=False)
+            # Compatibility for Psychrometrics while its plotting layout still
+            # uses month-labelled DataFrame groups. The climate arrays remain
+            # shared and Wind Rose consumes the immutable mask directly.
+            self.dataframe = self.dataframe.loc[self.filter_mask]
+            return
+
         # filter by day and month
         direction = (time_var["end_month"] > time_var["start_month"]) | (
             (time_var["end_month"] == time_var["start_month"])
@@ -1670,9 +1710,9 @@ def catalog_dataframe() -> pd.DataFrame:
     } for record in load_catalog()])
 
 
-@st.cache_data(ttl=24 * 60 * 60, max_entries=16, show_spinner=False)
+@st.cache_resource(ttl=24 * 60 * 60, max_entries=16, show_spinner=False)
 def load_epw_dataset(record: CatalogRecord) -> EPWDataset:
-    """Download and parse one immutable station dataset lazily."""
+    """Share one immutable parsed dataset across sessions without pickle copies."""
     raw = download_catalog_record(record)
     with timed("dataset_parse", station_id=record.station_id):
         parser = object.__new__(EPWHelper)

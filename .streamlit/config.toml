@@ -4,3 +4,4 @@ headless = true
 enableCORS = true
 port = 8502
 address = "0.0.0.0"
+enableWebsocketCompression = true

@@ -20,7 +20,7 @@ $python_version -m venv "$venv_dir"
 $pip install --upgrade -r requirements.txt
 
 # Install app program files
-cp --recursive app.py multiapp.py apps .streamlit "$app_dir/"
+cp --recursive app.py multiapp.py apps data .streamlit "$app_dir/"
 
 # Install Streamlit service
 cp --verbose config/streamlit.service /etc/systemd/system/streamlit.service
@@ -35,6 +35,9 @@ nginx -version
 # Configure web server
 rm -f /etc/nginx/sites-enabled/default
 cp config/nginx.conf /etc/nginx/sites-available/streamlit.conf
+cp config/logrotate-pyclim /etc/logrotate.d/pyclim
 # Enable the site by creating a symbolic link
 ln --symbolic --force /etc/nginx/sites-available/streamlit.conf /etc/nginx/sites-enabled/streamlit.conf
+nginx -t
 systemctl reload nginx.service
+systemctl enable --now streamlit.service

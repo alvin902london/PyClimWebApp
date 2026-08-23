@@ -137,6 +137,17 @@ def test_dataset_arrays_are_read_only(epw_bytes):
     assert all(not getattr(dataset, name).flags.writeable for name in dataset.array_names())
 
 
+def test_parsed_dataset_resource_is_shared_without_copies(monkeypatch, epw_bytes):
+    record = CatalogRecord("resource-test", "r", "c", None, "test",
+                           "https://energyplus-weather.s3.amazonaws.com/test.epw",
+                           None, -1.5, 53.4)
+    epw_helper.load_epw_dataset.clear()
+    monkeypatch.setattr(epw_helper, "download_catalog_record", lambda _record: epw_bytes)
+    first = epw_helper.load_epw_dataset(record)
+    second = epw_helper.load_epw_dataset(record)
+    assert first is second
+
+
 def test_distance_sort_is_vectorized_and_correct():
     records = load_catalog()[:100]
     sorted_records = sort_by_distance(records, records[20].latitude, records[20].longitude)

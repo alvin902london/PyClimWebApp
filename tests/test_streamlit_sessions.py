@@ -60,9 +60,21 @@ def test_ten_streamlit_session_states_remain_independent(monkeypatch):
         assert menu.value["title"] == expected_title
 
 
-def test_weather_analysis_renders_only_selected_chart(monkeypatch):
+def test_weather_analysis_renders_only_selected_chart(monkeypatch, tmp_path):
+    from apps import WeatherAnalysis
+
     annual = _annual_epw_bytes()
+    monkeypatch.setenv("PYCLIM_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(EPWHelper, "read_epw_f", lambda self, _url: self._read(annual))
+    original_subplots = WeatherAnalysis.subplots
+    figures = 0
+
+    def counted_subplots(*args, **kwargs):
+        nonlocal figures
+        figures += 1
+        return original_subplots(*args, **kwargs)
+
+    monkeypatch.setattr(WeatherAnalysis, "subplots", counted_subplots)
     app_path = Path(__file__).parents[1] / "app.py"
     session = AppTest.from_file(app_path).run(timeout=20)
     menu = _menu(session)
@@ -70,6 +82,18 @@ def test_weather_analysis_renders_only_selected_chart(monkeypatch):
     session.run(timeout=20)
     assert not session.exception
     assert len(session.get("imgs")) <= 1
+    assert figures == 1
+
+
+def test_ordinary_analysis_rerun_has_no_station_map(monkeypatch):
+    annual = _annual_epw_bytes()
+    monkeypatch.setattr(EPWHelper, "read_epw_f", lambda self, _url: self._read(annual))
+    app_path = Path(__file__).parents[1] / "app.py"
+    session = AppTest.from_file(app_path).run(timeout=20)
+    _menu(session).select("Weather Analysis")
+    session.run(timeout=30)
+    assert not session.exception
+    assert not session.get("deck_gl_json_chart")
 
 
 @pytest.mark.parametrize("page", ["Psychrometric Analysis", "Wind Rose"])
