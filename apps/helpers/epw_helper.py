@@ -19,8 +19,15 @@ import streamlit as st
 
 
 MAPBOX_STREETS = "mapbox://styles/mapbox/streets-v11"
-WEATHER_MAP_CURSOR_CSS = """
+WEATHER_MAP_CSS = """
 <style>
+section[data-testid="stSidebar"] {
+    min-width: 350px !important;
+    width: 350px !important;
+}
+section[data-testid="stSidebar"] > div:first-child {
+    width: 350px !important;
+}
 div[data-testid="stDeckGlJsonChart"] {
     cursor: grab;
 }
@@ -1032,7 +1039,7 @@ class EPWHelper:
             st.session_state["weather_data_file"] = selected_weather_data
 
     def map_viewer(self):
-        st.sidebar.markdown(WEATHER_MAP_CURSOR_CSS, unsafe_allow_html=True)
+        st.sidebar.markdown(WEATHER_MAP_CSS, unsafe_allow_html=True)
         layer = pdk.Layer(
             "ScatterplotLayer",
             self.weather_data_dropdown,
@@ -1100,7 +1107,7 @@ class EPWHelper:
 
         st.sidebar.pydeck_chart(
             r,
-            height=300,
+            height=500,
             key=map_widget_key,
             on_select=select_weather_data,
             selection_mode="single-object",

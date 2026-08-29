@@ -187,6 +187,7 @@ def test_map_is_selectable_and_uses_carto_light(monkeypatch):
     assert rendered["deck_kwargs"]["layers"][0].opacity == 1.0
     assert rendered["deck_kwargs"]["layers"][1].opacity == 1.0
     assert "cursor: pointer" in rendered["css"]
+    assert "width: 350px" in rendered["css"]
     assert rendered["caption"] == (
         "🔴 Available weather data   🔵 Selected weather data"
     )
@@ -194,6 +195,7 @@ def test_map_is_selectable_and_uses_carto_light(monkeypatch):
         "weather_map:https://example.com/first.epw"
     )
     assert rendered["chart_kwargs"]["selection_mode"] == "single-object"
+    assert rendered["chart_kwargs"]["height"] == 500
     assert callable(rendered["chart_kwargs"]["on_select"])
     assert helper.weather_data_dropdown is original_dropdown
 
