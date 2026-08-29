@@ -105,6 +105,33 @@ def test_epw_accepts_windows_1252_header_and_climate_data(tmp_path):
     assert helper.dataframe.iloc[0]["Relative Humidity"] == 75
 
 
+def test_weather_list_includes_previously_excluded_cp1252_file(monkeypatch):
+    url = (
+        "https://energyplus-weather.s3.amazonaws.com/"
+        "south_america_wmo_region_3/ARG/"
+        "ARG_Chaco_Saenz.Pena.AP_871490_ArgTMY/"
+        "ARG_Chaco_Saenz.Pena.AP_871490_ArgTMY.epw"
+    )
+    helper = object.__new__(EPWHelper)
+    monkeypatch.setattr(
+        helper,
+        "_get_db",
+        lambda: {
+            "features": [
+                {
+                    "properties": {"epw": f'<a href="{url}">EPW</a>'},
+                    "geometry": {"coordinates": [-60.45, -27.45]},
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(helper, "_is_sort_by_distance", lambda: False)
+
+    weather_files = helper._get_weather_data_file_list()
+
+    assert weather_files["file_url"].tolist() == [url]
+
+
 def _weather_stations():
     return [
         {
